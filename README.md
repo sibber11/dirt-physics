@@ -11,7 +11,7 @@ without `game/.godot`, run `<godot> --path game --import` once, then `<godot> --
 Map: hills to dig in the middle, a river below the northern cliff and a side canal in the west.
 Each has a shallow ford, and a ramp north of the river ford climbs to the plateau. The layout is in
 `game/scripts/world_map.gd`; `dirt.gdshader` repeats the canal curves, so change both together.
-Everything is diggable. Grass goes where the ground is dug or buried. Trees fall when blasted, rammed
+The ground is diggable everywhere. Grass and shrubs go where it is dug or buried, and the dozer flattens shrubs. Trees fall when blasted, rammed
 or dug out, and sink away after 20 s. Water slows the dozer but does not flow: a breached bank floods
 only a strip beside the canal.
 

@@ -48,6 +48,11 @@ func box(center: Vector3, size: Vector3, color: Color) -> void:
 	prism([Vector2(z.x, y.x), Vector2(z.y, y.x), Vector2(z.y, y.y), Vector2(z.x, y.y)], center.x, size.x, color)
 
 
+## Colour of the faces added next.
+func tint(color: Color) -> void:
+	_st.set_color(color)
+
+
 ## Flat polygon, clockwise seen from outside.
 func face(points: Array) -> void:
 	_st.set_normal((points[2] - points[0]).cross(points[1] - points[0]).normalized())
@@ -92,3 +97,11 @@ func lathe(base: Vector3, profile: PackedVector2Array, sides: int, color: Color,
 		face(top)
 	if underside:
 		face(bottom)
+
+
+## A lumpy ball of leaves, given as (width, height) radii.
+func ball(center: Vector3, radii: Vector2, color: Color) -> void:
+	var profile := PackedVector2Array()
+	for p: Vector2 in [Vector2(0.5, -0.85), Vector2(1.0, -0.2), Vector2(0.85, 0.5), Vector2(0.35, 1.0)]:
+		profile.append(p * radii)
+	lathe(center, profile, 7, color, true, center.x)

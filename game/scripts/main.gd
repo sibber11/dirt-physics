@@ -13,6 +13,7 @@ var camera := Camera3D.new()
 var dozer := Dozer.new()
 var trees := Trees.new()
 var grass := Grass.new()
+var shrubs := Shrubs.new()
 var limit_panel := LimitPanel.new()
 var driving := false
 ## Chase camera angles, relative to where the dozer points.
@@ -72,6 +73,9 @@ func _build_world() -> void:
 	add_child(trees)
 	grass.setup(terrain)
 	add_child(grass)
+	shrubs.settle_among(trees, dozer)
+	shrubs.setup(terrain)
+	add_child(shrubs)
 	add_child(Water.new())
 	add_child(_sticks)
 

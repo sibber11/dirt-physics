@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -650,3 +650,31 @@ func _test_water() -> void:
 		var deep := d.wading
 		t = await drive_until(func(): return d.wading == 0.0 and d.global_position.z > WorldMap.river_z(30) + 9.0, 15.0)
 		check(deep > 2.5 and t < INF, "gear %d climbed out of %.1f deep water in %.1f s" % [gear, deep, t])
+
+
+func _test_shrubs() -> void:
+	var shrubs: Shrubs = main.shrubs
+	var d: Dozer = main.dozer
+	check(shrubs.standing() == Shrubs.COUNT and Array(shrubs._spots).all(func(p: Vector3): return Shrubs.can_grow(p.x, p.z)), "%d shrubs, all where they may grow" % shrubs.standing())
+	# One on open hills, with a clear run up to it from the south.
+	var target := Vector3.INF
+	for p in shrubs._spots:
+		if absf(p.x) < 30.0 and absf(p.z) < 30.0 and p.distance_to(d.global_position) > 14.0:
+			target = p
+			break
+	check(target != Vector3.INF, "found a shrub on the hills")
+	if target == Vector3.INF:
+		return
+	await park(target.x, target.z + 14.0, Vector3.FORWARD, 1.5)
+	var before := shrubs.standing()
+	var t: float = await drive_until(func(): return d.global_position.z < target.z - 6.0, 10.0)
+	check(t < INF and shrubs.standing() < before, "drove over a shrub in %.1f s, %d flattened" % [t, before - shrubs.standing()])
+	check(shrubs.count() == Shrubs.COUNT and main.clods.launched == 0, "flattened shrubs stay on the ground")
+	await park(target.x + 25.0, target.z + 14.0, Vector3.FORWARD, 1.5)
+	var kept := shrubs.standing()
+	var total := shrubs.count()
+	main.blast(ground(target.x, target.z))
+	await ticks(10)
+	check(shrubs.count_near(target, 4.0) == 0 and shrubs.count() < total, "blast removed %d" % (total - shrubs.count()))
+	check(shrubs.standing() <= kept and shrubs.standing() > Shrubs.COUNT - 30, "%d still standing" % shrubs.standing())
+	await settle()

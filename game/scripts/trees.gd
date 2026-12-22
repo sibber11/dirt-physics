@@ -31,8 +31,6 @@ const RAM_SPEED := 1.5
 ## Seconds the dozer's way is looked ahead, so a rammed tree gives way before it is touched.
 const LOOK_AHEAD := 0.06
 const RAM_GAP := 0.15
-## Outlines of the dozer seen from above: tracks, then blade.
-const DOZER_PARTS: Array[Rect2] = [Rect2(-2.9, -3.95, 5.8, 7.9), Rect2(-3.8, -6.7, 7.6, 1.6)]
 const DOZER_RANGE := 9.0
 ## A falling tree ignores the dozer until it lies down, or the blade would trip it backwards.
 const FALL_TIME := 1.6
@@ -158,20 +156,14 @@ func _check_dozer() -> void:
 		var velocity := _dozer.linear_velocity + _dozer.angular_velocity.cross(point - center)
 		var here := frame.affine_inverse() * point
 		var soon := frame.affine_inverse() * (point - velocity * LOOK_AHEAD)
-		for part in DOZER_PARTS:
-			var gap := _gap(part, here)
-			var next := _gap(part, soon)
+		for part in Dozer.PARTS:
+			var gap := Dozer.gap(part, here)
+			var next := Dozer.gap(part, soon)
 			if next < TRUNK_RADIUS * tree.size + RAM_GAP and gap - next > RAM_SPEED * LOOK_AHEAD:
 				velocity.y = 0.0
 				# Moves along just ahead of the blade while it falls.
 				_topple(i, velocity.normalized(), velocity * 1.15, 1.0)
 				break
-
-
-## Distance from a point to a rectangle seen from above, negative inside.
-static func _gap(part: Rect2, point: Vector3) -> float:
-	var d := (Vector2(point.x, point.z) - part.get_center()).abs() - part.size / 2.0
-	return d.max(Vector2.ZERO).length() + minf(maxf(d.x, d.y), 0.0)
 
 
 ## Fires for every scoop and every clod that lands, so almost all calls must end at the distance.
@@ -349,16 +341,9 @@ func _pine(width: float, color: Color) -> void:
 ## A big ball of leaves with two smaller ones on its sides.
 func _round(width: float, bark: Color, color: Color) -> void:
 	_trunk(bark, 4.0)
-	_ball(Vector3(0, 6.3, 0), Vector2(2.6 * width, 3.2), color)
-	_ball(Vector3(1.7 * width, 4.9, 0.6), Vector2(1.5 * width, 1.4), color.darkened(0.12))
-	_ball(Vector3(-1.4 * width, 5.6, -1.2), Vector2(1.6 * width, 1.6), color.lightened(0.06))
-
-
-func _ball(center: Vector3, radii: Vector2, color: Color) -> void:
-	var profile := PackedVector2Array()
-	for p: Vector2 in [Vector2(0.5, -0.85), Vector2(1.0, -0.2), Vector2(0.85, 0.5), Vector2(0.35, 1.0)]:
-		profile.append(p * radii)
-	_poly.lathe(center, profile, 7, color, true, center.x)
+	_poly.ball(Vector3(0, 6.3, 0), Vector2(2.6 * width, 3.2), color)
+	_poly.ball(Vector3(1.7 * width, 4.9, 0.6), Vector2(1.5 * width, 1.4), color.darkened(0.12))
+	_poly.ball(Vector3(-1.4 * width, 5.6, -1.2), Vector2(1.6 * width, 1.6), color.lightened(0.06))
 
 
 ## Reaches below the ground, so no gap shows on a slope.

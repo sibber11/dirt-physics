@@ -29,6 +29,8 @@ const RESPONSE := 12.0
 const REACH := 0.35
 ## Slowdown per unit of water over the tracks. It levels off, so deep water never stops the dozer.
 const WADING_DRAG := 0.67
+## Outlines seen from above: tracks, then blade.
+const PARTS: Array[Rect2] = [Rect2(-2.9, -3.95, 5.8, 7.9), Rect2(-3.8, -6.7, 7.6, 1.6)]
 const RAYS_Z: Array[float] = [-3.2, -1.1, 1.1, 3.2]
 
 ## Driver input, each from -1 to 1.
@@ -98,6 +100,12 @@ static func _add_box(body: PhysicsBody3D, center: Vector3, size: Vector3) -> voi
 	collider.shape = box
 	collider.position = center
 	body.add_child(collider)
+
+
+## Distance from a point to a rectangle seen from above, negative inside.
+static func gap(part: Rect2, point: Vector3) -> float:
+	var d := (Vector2(point.x, point.z) - part.get_center()).abs() - part.size / 2.0
+	return d.max(Vector2.ZERO).length() + minf(maxf(d.x, d.y), 0.0)
 
 
 func forward() -> Vector3:
