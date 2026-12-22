@@ -26,6 +26,9 @@ const PAD_WEST := -16.0
 const RIVER_FORD := -7.0
 const CANAL_FORD := 10.0
 const FORD_HALF := 7.0
+## Where the vehicles are parked, as (x, z).
+const DOZER_START := Vector2(18, 16)
+const TRUCK_START := Vector2(30, 24)
 
 static var _noise := _make_noise()
 

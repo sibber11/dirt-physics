@@ -11,7 +11,7 @@ without `game/.godot`, run `<godot> --path game --import` once, then `<godot> --
 Map: hills to dig in the middle, a river below the northern cliff and a side canal in the west.
 Each has a shallow ford, and a ramp north of the river ford climbs to the plateau. The layout is in
 `game/scripts/world_map.gd`; `dirt.gdshader` repeats the canal curves, so change both together.
-The ground is diggable everywhere. Grass and shrubs go where it is dug or buried, and the dozer flattens shrubs. Trees fall when blasted, rammed
+The ground is diggable everywhere. Grass and shrubs go where it is dug or buried, and vehicles flatten shrubs. Trees fall when blasted, rammed
 or dug out, and sink away after 20 s. Water slows the dozer but does not flow: a breached bank floods
 only a strip beside the canal.
 
@@ -23,10 +23,15 @@ Clod limits: `[dirt]` in `game/project.godot`. Mac 1200, Linux 500 (Linux is unt
 Measure a machine, headless: `<godot> --headless --path game -s tests/ramp.gd -- 2000`
 Cost of one blast, headless: `<godot> --headless --path game -s tests/blast_cost.gd`
 
-Dozer: F gets in or out, WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
+Dozer: F gets in or out of the nearest vehicle, WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
 level spreads, raised only pushes. The blade turns terrain into clods, so it needs free clods to dig.
 Gears are 1 (slow, strong), 2 and 3 (fast, weak). Too much dirt for the gear stalls the engine; G restarts it.
 Slabs and lumps crumble while they are pushed.
+
+Dump truck: F gets into the nearest vehicle, WASD drives and steers like a car. Clods that fall into the
+bed stay there: push dirt off a ledge with the dozer, or blast next to it. On flat ground, back up to a
+pile and hold E to load from behind. Hold Q to tip the load out. `vehicle.gd` holds what both share.
+
 Cost of digging, headless: `<godot> --headless --path game -s tests/dozer_cost.gd`
 
 The slider at the top right changes the clod limit while playing (Esc frees the mouse). It survives R

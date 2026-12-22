@@ -4,19 +4,22 @@ extends Node3D
 const CRATER_RADIUS := 7.0
 const CLODS_PER_BLAST := 400
 const BLAST_SPEED := 27.0
-const DOZER_START := Vector3(18, 14, 16)
+const START_HEIGHT := 14.0
 const CHASE_DISTANCE := 19.0
 
 var terrain := DirtTerrain.new()
 var clods := ClodPool.new()
 var camera := Camera3D.new()
 var dozer := Dozer.new()
+var truck := DumpTruck.new()
+## The one being driven, or driven last.
+var vehicle: Vehicle = dozer
 var trees := Trees.new()
 var grass := Grass.new()
 var shrubs := Shrubs.new()
 var limit_panel := LimitPanel.new()
 var driving := false
-## Chase camera angles, relative to where the dozer points.
+## Chase camera angles, relative to where the vehicle points.
 var _orbit := Vector2(0.0, -0.35)
 var _heading := 0.0
 var _sticks := Node3D.new()
@@ -67,13 +70,16 @@ func _build_world() -> void:
 	add_child(terrain)
 	add_child(clods)
 	clods.setup(terrain, lump, LimitPanel.starting_limit())
-	dozer.setup(terrain, clods, DOZER_START)
-	add_child(dozer)
-	trees.setup(terrain, dozer)
+	dozer.setup(terrain, clods, _parked(WorldMap.DOZER_START))
+	truck.setup(terrain, clods, _parked(WorldMap.TRUCK_START))
+	var vehicles: Array[Vehicle] = [dozer, truck]
+	for each in vehicles:
+		add_child(each)
+	trees.setup(terrain, vehicles)
 	add_child(trees)
 	grass.setup(terrain)
 	add_child(grass)
-	shrubs.settle_among(trees, dozer)
+	shrubs.settle_among(trees, vehicles)
 	shrubs.setup(terrain)
 	add_child(shrubs)
 	add_child(Water.new())
@@ -98,6 +104,10 @@ func _build_world() -> void:
 	layer.add_child(cross)
 	layer.add_child(limit_panel)
 	limit_panel.setup(clods)
+
+
+static func _parked(at: Vector2) -> Vector3:
+	return Vector3(at.x, START_HEIGHT, at.y)
 
 
 func blast(pos: Vector3) -> void:
@@ -129,6 +139,7 @@ func blast(pos: Vector3) -> void:
 		var throw := clampf(pow(0.5 / pieces[i].radius, 0.4), 0.6, 1.4)
 		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3))
 	dozer.hit_by_blast(pos, CRATER_RADIUS)
+	truck.hit_by_blast(pos, CRATER_RADIUS)
 	trees.hit_by_blast(pos, CRATER_RADIUS)
 	_flash(pos)
 	for stick: Dynamite in _sticks.get_children():
@@ -224,55 +235,40 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE: detonate_all()
 			KEY_T: stress_test()
 			KEY_F: set_driving(not driving)
-			KEY_X: dozer.flip_upright()
-			KEY_G: dozer.engine.start()
+			KEY_X: vehicle.flip_upright()
+			KEY_G: vehicle.engine.start()
 			KEY_1, KEY_2, KEY_3:
 				if driving:
-					dozer.engine.shift(event.physical_keycode - KEY_0)
+					vehicle.engine.shift(event.physical_keycode - KEY_0)
 			KEY_R: get_tree().reload_current_scene()
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+## Gets into the nearest vehicle, or out of it.
 func set_driving(on: bool) -> void:
 	driving = on
-	dozer.throttle = 0.0
-	dozer.steer = 0.0
-	dozer.lift = 0.0
+	vehicle.release()
 	if on:
+		var eye := camera.global_position
+		vehicle = dozer if eye.distance_to(dozer.global_position) <= eye.distance_to(truck.global_position) else truck
 		_orbit = Vector2(0.0, -0.35)
-		_heading = _dozer_heading()
+		_heading = _vehicle_heading()
 
 
-func _dozer_heading() -> float:
-	var ahead := dozer.forward()
+func _vehicle_heading() -> float:
+	var ahead := vehicle.forward()
 	# Pointing straight up or down has no heading; keep the last one.
 	return atan2(-ahead.x, -ahead.z) if Vector2(ahead.x, ahead.z).length() > 0.3 else _heading
 
 
 func _chase(delta: float) -> void:
-	_heading = lerp_angle(_heading, _dozer_heading(), 1.0 - exp(-4.0 * delta))
-	var focus := dozer.get_global_transform_interpolated().origin + Vector3.UP * 5.0
+	_heading = lerp_angle(_heading, _vehicle_heading(), 1.0 - exp(-4.0 * delta))
+	var focus := vehicle.get_global_transform_interpolated().origin + Vector3.UP * 5.0
 	camera.basis = Basis.from_euler(Vector3(_orbit.y, _heading + _orbit.x, 0.0))
 	var spot := focus + camera.basis.z * CHASE_DISTANCE
 	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(focus, spot, DirtTerrain.LAYER))
-	# Stay in front of any hill between the camera and the dozer.
+	# Stay in front of any hill between the camera and the vehicle.
 	camera.position = hit.position.lerp(focus, 0.08) if not hit.is_empty() else spot
-
-
-func _engine_text() -> String:
-	var engine := dozer.engine
-	if engine.is_starting():
-		return "engine starting..."
-	if engine.stalled:
-		return "ENGINE STALLED: press G. Back up, raise the blade or use a lower gear"
-	var text := "gear %d   engine %.0f rpm   load %.0f%%" % [engine.gear, engine.rpm, engine.strain(dozer.load_dirt) * 100.0]
-	return text + ("   TOO HEAVY FOR THIS GEAR" if dozer.throttle > 0.0 and engine.strain(dozer.load_dirt) > 1.1 else "")
-
-
-func _blade_text() -> String:
-	if dozer.blade_setting >= Dozer.CUTTING:
-		return "raised"
-	return "digging" if dozer.blade_setting < -0.2 else "level"
 
 
 func _process(delta: float) -> void:
@@ -280,9 +276,9 @@ func _process(delta: float) -> void:
 		return float(Input.is_physical_key_pressed(pos)) - float(Input.is_physical_key_pressed(neg))
 	var move := Vector3(axis.call(KEY_A, KEY_D), axis.call(KEY_Q, KEY_E), axis.call(KEY_W, KEY_S))
 	if driving:
-		dozer.throttle = -move.z
-		dozer.steer = move.x
-		dozer.lift = move.y
+		vehicle.throttle = -move.z
+		vehicle.steer = move.x
+		vehicle.lift = move.y
 		_chase(delta)
 	else:
 		var speed := 60.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 25.0
@@ -294,11 +290,9 @@ func _process(delta: float) -> void:
 		_worst_shown = _worst_ms
 		_worst_ms = 0.0
 		_worst_timer = 0.0
-	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d / %d   merge queue %d   merged %d   broken %d\n\nClick to capture mouse   WASD QE move, Shift fast   LMB place dynamite   Space detonate\nRMB instant blast   T ten blasts   R reset   Esc free mouse   F %s dozer%s" % [
+	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d / %d   merge queue %d   merged %d   broken %d\n\nClick to capture mouse   WASD QE move, Shift fast   LMB place dynamite   Space detonate\nRMB instant blast   T ten blasts   R reset   Esc free mouse   F %s%s" % [
 		Engine.get_frames_per_second(), _worst_shown,
 		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
 		clods.live.size(), clods.capacity, clods.queue_size(), clods.merged, clods.split,
-		"leave" if driving else "drive",
-		"\nWASD drive   Q lower blade   E raise blade   X flip upright   1 2 3 gears   G start engine\nblade %s   %s%s" % [
-			_blade_text(), _engine_text(),
-			"   WAITING FOR FREE CLODS" if dozer.blocked else ""] if driving else ""]
+		"get out" if driving else "drive the nearest vehicle",
+		"\n%s\n%s" % [vehicle.help(), vehicle.status()] if driving else ""]

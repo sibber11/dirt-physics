@@ -1,6 +1,6 @@
 class_name Shrubs
 extends GroundCover
-## Low poly bushes, 1 to 2.5 units high. They are not solid: the dozer flattens them for good.
+## Low poly bushes, 1 to 2.5 units high. They are not solid: vehicles flatten them for good.
 
 const COUNT := 300
 const SEED := 21
@@ -9,23 +9,22 @@ const EDGE := DirtTerrain.HALF - 4.0
 const MAX_SLOPE := 0.7
 ## Room around tree trunks.
 const TRUNK_GAP := 1.6
-const START := Vector2(18, 16)
 const START_GAP := 11.0
 ## Height of a flattened shrub, as a share of its old height.
 const CRUSHED := 0.14
-const DOZER_RANGE := 9.0
+const VEHICLE_RANGE := 9.0
 
 var _trees: Array[Vector3] = []
-var _dozer: Dozer
+var _vehicles: Array[Vehicle] = []
 var _poly := LowPoly.new()
 var _flat := PackedByteArray()
 var _flat_count := 0
 
 
 ## Call before setup. Most shrubs grow around trees.
-func settle_among(trees: Trees, dozer: Dozer) -> void:
+func settle_among(trees: Trees, vehicles: Array[Vehicle]) -> void:
 	_trees = trees.positions()
-	_dozer = dozer
+	_vehicles = vehicles
 
 
 ## Shrubs neither removed nor flattened.
@@ -33,10 +32,10 @@ func standing() -> int:
 	return _shown_count - _flat_count
 
 
-## Whether a shrub may grow here: dry, fairly level ground off the ramp, the fords and the dozer start.
+## Whether a shrub may grow here: dry, fairly level ground off the ramp, the fords and the parked vehicles.
 static func can_grow(x: float, z: float) -> bool:
 	var at := Vector2(x, z)
-	if maxf(absf(x), absf(z)) > EDGE or at.distance_to(START) < START_GAP or WorldMap.on_ramp(x, z):
+	if maxf(absf(x), absf(z)) > EDGE or minf(at.distance_to(WorldMap.DOZER_START), at.distance_to(WorldMap.TRUCK_START)) < START_GAP or WorldMap.on_ramp(x, z):
 		return false
 	if WorldMap.ford_at(x, z) > 0.0 and WorldMap.channel_distance(x, z) < WorldMap.FORD_BANK_HALF + 3.0:
 		return false
@@ -103,31 +102,32 @@ func _build_meshes() -> void:
 		add_child(node)
 
 
-## The dozer moves every tick, so this never rests.
+## Vehicles may move every tick, so this never rests.
 func _is_busy() -> bool:
 	return true
 
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	_check_dozer()
+	for vehicle in _vehicles:
+		_check_vehicle(vehicle)
 
 
-func _check_dozer() -> void:
-	if _dozer == null or _dozer.freeze:
+func _check_vehicle(vehicle: Vehicle) -> void:
+	if vehicle.freeze:
 		return
-	var inverse := _dozer.global_transform.affine_inverse()
+	var inverse := vehicle.global_transform.affine_inverse()
 	var touched := {}
-	for cell in _cells_near(_dozer.global_position, DOZER_RANGE):
+	for cell in _cells_near(vehicle.global_position, VEHICLE_RANGE):
 		for i in range(_first[cell], _first[cell + 1]):
 			if not _shown[i] or _flat[i]:
 				continue
 			var here := inverse * _spots[i]
-			# A dozer thrown high into the air crushes nothing.
+			# A vehicle thrown high into the air crushes nothing.
 			if here.y < -2.0 or here.y > 4.0:
 				continue
-			for part in Dozer.PARTS:
-				if Dozer.gap(part, here) < 0.4:
+			for part in vehicle.outlines:
+				if Vehicle.gap(part, here) < 0.4:
 					_flat[i] = 1
 					_flat_count += 1
 					_buffers[_batches[i]][_slots[i] + 5] *= CRUSHED

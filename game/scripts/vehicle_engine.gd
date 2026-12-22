@@ -1,12 +1,9 @@
-class_name DozerEngine
+class_name VehicleEngine
 extends RefCounted
 ## Three gears and an engine that is dragged down, and finally stalls, when a gear is too weak
-## for the dirt in front of the blade.
+## for the dirt it moves. The numbers start out as the dozer's.
 
 const GEARS := 3
-const TOP_SPEED: Array[float] = [5.0, 9.0, 13.0]
-## Dirt (radius cubed) each gear can push at full engine speed.
-const PULL: Array[float] = [32.0, 11.0, 6.0]
 const IDLE := 800.0
 const FULL := 2000.0
 const STALL := 500.0
@@ -16,6 +13,9 @@ const SPOOL_UP := 2500.0
 const SPOOL_DOWN := 1000.0
 const START_TIME := 1.0
 
+var top_speed: Array[float] = [5.0, 9.0, 13.0]
+## Dirt (radius cubed) each gear can move at full engine speed.
+var pull: Array[float] = [32.0, 11.0, 6.0]
 var gear := 2
 var rpm := IDLE
 var stalled := false
@@ -24,7 +24,7 @@ var _starting := 0.0
 
 ## 1 means the gear is pushing all it can.
 func strain(dirt: float) -> float:
-	return dirt / PULL[gear - 1]
+	return dirt / pull[gear - 1]
 
 
 func shift(to: int) -> void:
@@ -61,5 +61,5 @@ func run(throttle: float, dirt: float, delta: float) -> void:
 func track_speed(throttle: float, dirt: float) -> float:
 	if stalled:
 		return 0.0
-	var speed := throttle * TOP_SPEED[gear - 1] * clampf(rpm / FULL, 0.25, 1.0)
+	var speed := throttle * top_speed[gear - 1] * clampf(rpm / FULL, 0.25, 1.0)
 	return speed * (1.0 - 0.65 * clampf(strain(dirt), 0.0, 1.0) if throttle > 0.0 else 0.8)

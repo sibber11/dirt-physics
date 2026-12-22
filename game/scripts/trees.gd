@@ -31,7 +31,7 @@ const RAM_SPEED := 1.5
 ## Seconds the dozer's way is looked ahead, so a rammed tree gives way before it is touched.
 const LOOK_AHEAD := 0.06
 const RAM_GAP := 0.15
-const DOZER_RANGE := 9.0
+const VEHICLE_RANGE := 9.0
 ## A falling tree ignores the dozer until it lies down, or the blade would trip it backwards.
 const FALL_TIME := 1.6
 const LYING := 0.35
@@ -60,7 +60,7 @@ class Log:
 	var landed := false
 
 var _terrain: DirtTerrain
-var _dozer: Dozer
+var _vehicles: Array[Vehicle] = []
 var _standing: Array[Trunk] = []
 var _logs: Array[Log] = []
 var _meshes: Array[ArrayMesh] = []
@@ -72,9 +72,9 @@ var _slippery := PhysicsMaterial.new()
 var _rough := PhysicsMaterial.new()
 
 
-func setup(terrain: DirtTerrain, dozer: Dozer) -> void:
+func setup(terrain: DirtTerrain, vehicles: Array[Vehicle]) -> void:
 	_terrain = terrain
-	_dozer = dozer
+	_vehicles = vehicles
 	_slippery.friction = 0.0
 	_rough.friction = 0.9
 	_poly.material.roughness = 1.0
@@ -119,7 +119,8 @@ func hit_by_blast(pos: Vector3, radius: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_check_dozer()
+	for vehicle in _vehicles:
+		_check_vehicle(vehicle)
 	for i in range(_logs.size() - 1, -1, -1):
 		var entry := _logs[i]
 		var body := entry.body
@@ -139,26 +140,26 @@ func _physics_process(delta: float) -> void:
 			_sink(entry)
 
 
-## Fells trees the dozer is about to hit. A slower dozer is stopped by the solid trunk instead.
-func _check_dozer() -> void:
-	if _dozer.freeze:
+## Fells trees a vehicle is about to hit. A slower one is stopped by the solid trunk instead.
+func _check_vehicle(vehicle: Vehicle) -> void:
+	if vehicle.freeze:
 		return
-	var frame := _dozer.global_transform
-	var center := frame * _dozer.center_of_mass
+	var frame := vehicle.global_transform
+	var center := frame * vehicle.center_of_mass
 	for i in range(_standing.size() - 1, -1, -1):
 		var tree := _standing[i]
 		var top := tree.base.y + HEIGHT * tree.size * 0.7
-		if absf(tree.base.x - center.x) > DOZER_RANGE or absf(tree.base.z - center.z) > DOZER_RANGE \
+		if absf(tree.base.x - center.x) > VEHICLE_RANGE or absf(tree.base.z - center.z) > VEHICLE_RANGE \
 				or center.y > top or center.y < tree.base.y - 3.0:
 			continue
 		var point := Vector3(tree.base.x, clampf(center.y, tree.base.y, top), tree.base.z)
-		# Speed of the dozer at the trunk, so turning on the spot counts too.
-		var velocity := _dozer.linear_velocity + _dozer.angular_velocity.cross(point - center)
+		# Speed of the vehicle at the trunk, so turning on the spot counts too.
+		var velocity := vehicle.linear_velocity + vehicle.angular_velocity.cross(point - center)
 		var here := frame.affine_inverse() * point
 		var soon := frame.affine_inverse() * (point - velocity * LOOK_AHEAD)
-		for part in Dozer.PARTS:
-			var gap := Dozer.gap(part, here)
-			var next := Dozer.gap(part, soon)
+		for part in vehicle.outlines:
+			var gap := Vehicle.gap(part, here)
+			var next := Vehicle.gap(part, soon)
 			if next < TRUNK_RADIUS * tree.size + RAM_GAP and gap - next > RAM_SPEED * LOOK_AHEAD:
 				velocity.y = 0.0
 				# Moves along just ahead of the blade while it falls.
@@ -316,7 +317,7 @@ static func can_grow(x: float, z: float) -> bool:
 	if absf(x) > edge or absf(z) > edge:
 		return false
 	# The dig site, the start of the dozer and the strip to the eastern edge stay open.
-	if (absf(x) < 34.0 and absf(z) < 50.0) or Vector2(x - 18.0, z - 16.0).length() < 14.0 or (x > 70.0 and absf(z) < 8.0):
+	if (absf(x) < 34.0 and absf(z) < 50.0) or Vector2(x, z).distance_to(WorldMap.DOZER_START) < 14.0 or (x > 70.0 and absf(z) < 8.0):
 		return false
 	var bank := WorldMap.FORD_BANK_HALF + 3.0 if WorldMap.ford_at(x, z) > 0.0 else WorldMap.BANK_HALF + 1.5
 	if WorldMap.channel_distance(x, z) < bank or WorldMap.on_ramp(x, z) or WorldMap.slope_at(x, z) > MAX_SLOPE:

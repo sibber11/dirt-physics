@@ -85,6 +85,9 @@ var dirt_launched := 0.0
 var dirt_returned := 0.0
 ## Carried over the edge by clods that were flung out.
 var dirt_flung_out := 0.0
+## Taken away by a truck.
+var collected := 0
+var dirt_collected := 0.0
 var _shapes: ClodShapes
 var _physics_material := PhysicsMaterial.new()
 ## Every clod that exists, by index. Indices past the limit are deleted once idle.
@@ -278,6 +281,23 @@ func carried(frame: Transform3D, box: AABB, speed: float, delta: float) -> float
 	if worn != null and available() > capacity * CRUMBLE_RESERVE and _break(worn, worn.body.linear_velocity, 1.0):
 		live.erase(worn)
 		crumbled += 1
+	return total
+
+
+## Takes loose clods inside a box, given in the space of `frame`, while they fit in `room`.
+## Returns the dirt they held.
+func collect(frame: Transform3D, box: AABB, room: float) -> float:
+	var inverse := frame.affine_inverse()
+	var total := 0.0
+	for i in range(live.size() - 1, -1, -1):
+		var clod := live[i]
+		if clod.queued or total + clod.dirt > room or not box.has_point(inverse * clod.body.global_position):
+			continue
+		live.remove_at(i)
+		collected += 1
+		total += clod.dirt
+		_release(clod)
+	dirt_collected += total
 	return total
 
 

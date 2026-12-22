@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -71,8 +71,8 @@ func _run() -> void:
 	await call("_test_" + (args[0] if args.size() > 0 else "single"))
 	check(main.clods.is_settled(), "nothing left moving")
 	check(main.clods.lost == 0, "lost %d clods" % main.clods.lost)
-	check(main.clods.merged + main.clods.split + main.clods.flung_out == main.clods.launched, "launched %d = merged %d + broken %d + flung out %d" % [main.clods.launched, main.clods.merged, main.clods.split, main.clods.flung_out])
-	check(absf(main.clods.dirt_returned + main.clods.dirt_flung_out - main.clods.dirt_launched) <= 0.02 * main.clods.dirt_launched, "dirt thrown %.1f, returned %.1f, flung out %.1f" % [main.clods.dirt_launched, main.clods.dirt_returned, main.clods.dirt_flung_out])
+	check(main.clods.merged + main.clods.split + main.clods.flung_out + main.clods.collected == main.clods.launched, "launched %d = merged %d + broken %d + flung out %d + loaded %d" % [main.clods.launched, main.clods.merged, main.clods.split, main.clods.flung_out, main.clods.collected])
+	check(absf(main.clods.dirt_returned + main.clods.dirt_flung_out + main.clods.dirt_collected - main.clods.dirt_launched) <= 0.02 * main.clods.dirt_launched, "dirt thrown %.1f, returned %.1f, flung out %.1f" % [main.clods.dirt_launched, main.clods.dirt_returned, main.clods.dirt_flung_out])
 	check(main.clods.merged == 0 or main.clods.mounds < main.clods.merged, "%d clods pooled into %d mounds" % [main.clods.merged, main.clods.mounds])
 	check(main.clods.available() == main.clods.capacity, "pool fully returned")
 	var loose := floating(44)
@@ -177,14 +177,18 @@ func ticks(count: int) -> void:
 ## Parks the dozer at a spot, facing a direction, with the blade at a height.
 func park(x: float, z: float, facing: Vector3, blade: float) -> void:
 	var d: Dozer = main.dozer
+	d.blade_setting = 1.5
+	await place(d, x, z, facing)
+	d.blade_setting = blade
+	await ticks(40)
+
+
+func place(d: Vehicle, x: float, z: float, facing: Vector3) -> void:
 	d.throttle = 0.0
 	d.steer = 0.0
 	d.global_transform = Transform3D(Basis.looking_at(facing), ground(x, z) + Vector3.UP * 2.0)
-	d.blade_setting = 1.5
 	d.flip_upright()
 	await ticks(60)
-	d.blade_setting = blade
-	await ticks(40)
 
 
 func _test_drive() -> void:
@@ -493,7 +497,7 @@ func _test_gears() -> void:
 	d.throttle = 0.0
 	d.engine.start()
 	await ticks(70)
-	check(not d.engine.stalled and d.engine.rpm >= DozerEngine.IDLE - 1.0, "engine restarted")
+	check(not d.engine.stalled and d.engine.rpm >= VehicleEngine.IDLE - 1.0, "engine restarted")
 	d.throttle = -1.0
 	await ticks(30)
 	var cut_before: float = d.cut_dirt
@@ -505,14 +509,14 @@ func _test_gears() -> void:
 
 
 ## Drives forward until the check says stop. Returns the seconds taken, or INF.
-func drive_until(done: Callable, limit: float) -> float:
+func drive_until(done: Callable, limit: float, vehicle: Vehicle = main.dozer) -> float:
 	for i in int(limit * 60.0):
-		main.dozer.throttle = 1.0
+		vehicle.throttle = 1.0
 		await physics_frame
 		if done.call():
-			main.dozer.throttle = 0.0
+			vehicle.throttle = 0.0
 			return i / 60.0
-	main.dozer.throttle = 0.0
+	vehicle.throttle = 0.0
 	return INF
 
 
@@ -678,3 +682,120 @@ func _test_shrubs() -> void:
 	check(shrubs.count_near(target, 4.0) == 0 and shrubs.count() < total, "blast removed %d" % (total - shrubs.count()))
 	check(shrubs.standing() <= kept and shrubs.standing() > Shrubs.COUNT - 30, "%d still standing" % shrubs.standing())
 	await settle()
+
+
+func truck_ledger() -> void:
+	var t: DumpTruck = main.truck
+	var taken: float = t.dug + main.clods.dirt_collected
+	check(absf(taken - t.load_dirt - t.dumped) < 0.001 * maxf(1.0, taken), "truck took %.1f dirt, dumped %.1f, carries %.1f" % [taken, t.dumped, t.load_dirt])
+
+
+## Positive when the faces of a closed mesh point outwards.
+func outward(shape: Callable) -> float:
+	var corners := shape.call() as PackedVector3Array
+	var total := 0.0
+	for i in range(0, corners.size(), 3):
+		total += corners[i].dot(corners[i + 2].cross(corners[i + 1])) / 6.0
+	return total
+
+
+func _test_truck() -> void:
+	var t: DumpTruck = main.truck
+	var poly := LowPoly.new()
+	var box := outward(func(): return poly.build(poly.box.bind(Vector3.ZERO, Vector3.ONE, Color.RED)).get_faces())
+	var ball := outward(func(): return poly.build(poly.ball.bind(Vector3.ZERO, Vector2.ONE, Color.RED)).get_faces())
+	check(absf(box - 1.0) < 0.001 and ball > 2.0, "low poly shapes are not inside out: box %.2f, ball %.2f" % [box, ball])
+	await place(t, 0, 40, Vector3.FORWARD)
+	var rest := t.global_position
+	await ticks(120)
+	check(t.global_position.distance_to(rest) < 0.15 and t.global_basis.y.y > 0.9, "parked, drifted %.3f in 2 s" % t.global_position.distance_to(rest))
+	t.engine.shift(3)
+	await drive_until(func(): return t.global_position.z < 8.0, 6.0, t)
+	var empty := t.forward_speed()
+	check(empty > 14.0, "empty top speed %.1f" % empty)
+	t.steer = 1.0
+	var heading := t.forward()
+	await drive_until(func(): return false, 1.0, t)
+	check(heading.cross(t.forward()).y < -0.3, "steers right")
+	t.steer = 0.0
+	await ticks(120)
+	heading = t.forward()
+	t.steer = 1.0
+	await ticks(60)
+	t.steer = 0.0
+	check(heading.angle_to(t.forward()) < 0.1, "does not turn while parked")
+	t.engine.shift(2)
+	await place(t, WorldMap.RIVER_FORD, -38, Vector3.FORWARD)
+	var time: float = await drive_until(func(): return t.global_position.z < -74.0, 25.0, t)
+	check(time < INF, "crossed the ford in %.1f s" % time)
+	await place(t, WorldMap.RAMP_X.x - 6.0, -76.5, Vector3.RIGHT)
+	time = await drive_until(func(): return t.global_position.x > WorldMap.RAMP_X.y + 6.0, 25.0, t)
+	check(time < INF, "climbed the ramp in %.1f s" % time)
+	await place(t, 30, WorldMap.river_z(30), Vector3.BACK)
+	time = await drive_until(func(): return t.wading == 0.0 and t.global_position.z > WorldMap.river_z(30) + 9.0, 15.0, t)
+	check(time < INF, "climbed out of deep water in %.1f s" % time)
+	var target := tree_to_ram()
+	var foot: Vector3 = target[0]
+	var dir: Vector3 = target[1]
+	await place(t, foot.x - dir.x * 18.0, foot.z - dir.z * 18.0, dir)
+	var trees: int = main.trees.standing()
+	await drive_until(func(): return main.trees.standing() < trees, 5.0, t)
+	check(main.trees.standing() < trees, "rams a tree")
+	check(main.clods.launched == 0, "driving moves no dirt")
+
+
+func _test_haul() -> void:
+	var t: DumpTruck = main.truck
+	await place(t, 0, 20, Vector3.FORWARD)
+	t.lift = 1.0
+	var time := 0.0
+	while t.room() > 0.1 and time < 15.0:
+		await physics_frame
+		time += 1.0 / 60.0
+	t.lift = 0.0
+	check(t.load_dirt > DumpTruck.CAPACITY - 0.2 and t.load_dirt < DumpTruck.CAPACITY + 1.0, "loaded %.1f from the ground in %.1f s" % [t.load_dirt, time])
+	check(t.tip == 0.0 and main.clods.launched == 0, "loading keeps the bed down")
+	t.engine.shift(3)
+	await drive_until(func(): return t.global_position.z < -8.0, 10.0, t)
+	check(t.forward_speed() < 11.0 and not t.engine.stalled, "full truck does %.1f in third gear" % t.forward_speed())
+	await ticks(120)
+	var full := t.load_dirt
+	var spot := t.global_transform * Vector3(0, 0, 6.5)
+	var before := volume(Vector3i(int(spot.x) - 12, -25, int(spot.z) - 12), Vector3i(24, 45, 24))
+	t.lift = -1.0
+	time = 0.0
+	while t.load_dirt > 0.0 and time < 15.0:
+		await physics_frame
+		time += 1.0 / 60.0
+	check(t.load_dirt == 0.0, "tipped %.1f dirt out in %.1f s" % [full, time])
+	t.lift = 0.0
+	await ticks(90)
+	check(t.tip == 0.0, "bed came down")
+	await settle()
+	truck_ledger()
+	var gained := (volume(Vector3i(int(spot.x) - 12, -25, int(spot.z) - 12), Vector3i(24, 45, 24)) - before) / Vehicle.VOLUME_PER_DIRT
+	check(absf(gained - full) < full * 0.3, "ground grew by %.1f of %.1f dirt" % [gained, full])
+
+
+## The dozer pushes dirt off a ledge into the truck parked below. Then a blast throws some in.
+func _test_catch() -> void:
+	var t: DumpTruck = main.truck
+	var floor_y := ground(0, 0).y - 4.6
+	main.terrain.scoop(Transform3D(Basis.IDENTITY, Vector3(0, floor_y + 4.0, -4.5)), Vector3(9, 4, 4.5))
+	await ticks(30)
+	await place(t, 1.5, -2.9, Vector3.RIGHT)
+	check(absf(t.global_position.y - floor_y) < 1.0, "truck stands in the pit")
+	var d: Dozer = main.dozer
+	var pushes := []
+	for i in 3:
+		d.engine.shift(1)
+		await park(0, 24, Vector3.FORWARD, Dozer.LOWERED)
+		await drive_until(func(): return d.global_position.z < 6.2, 15.0)
+		await ticks(60)
+		d.throttle = -1.0
+		await ticks(120)
+		d.throttle = 0.0
+		pushes.append(snappedf(t.load_dirt, 0.1))
+	check(pushes[-1] > 3.0, "bed holds after each push: %s of %.0f" % [pushes, DumpTruck.CAPACITY])
+	await settle()
+	truck_ledger()
