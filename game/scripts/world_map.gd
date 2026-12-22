@@ -29,6 +29,7 @@ const FORD_HALF := 7.0
 ## Where the vehicles are parked, as (x, z).
 const DOZER_START := Vector2(18, 16)
 const TRUCK_START := Vector2(30, 24)
+const LOADER_START := Vector2(30, 10)
 
 static var _noise := _make_noise()
 
@@ -104,6 +105,11 @@ static func _steps(t: float) -> float:
 	var step := minf(floorf(t), CLIFF_STEPS - 1.0)
 	var part := t - step
 	return (step + lerpf(part, smoothstep(0.0, 0.6, part), 0.8)) / CLIFF_STEPS
+
+
+## Distance to the nearest parked vehicle's place.
+static func start_distance(at: Vector2) -> float:
+	return minf(at.distance_to(DOZER_START), minf(at.distance_to(TRUCK_START), at.distance_to(LOADER_START)))
 
 
 ## Steepness of the untouched ground, rise over run.

@@ -12,6 +12,8 @@ var clods := ClodPool.new()
 var camera := Camera3D.new()
 var dozer := Dozer.new()
 var truck := DumpTruck.new()
+var loader := Loader.new()
+var vehicles: Array[Vehicle] = [dozer, truck, loader]
 ## The one being driven, or driven last.
 var vehicle: Vehicle = dozer
 var trees := Trees.new()
@@ -72,7 +74,7 @@ func _build_world() -> void:
 	clods.setup(terrain, lump, LimitPanel.starting_limit())
 	dozer.setup(terrain, clods, _parked(WorldMap.DOZER_START))
 	truck.setup(terrain, clods, _parked(WorldMap.TRUCK_START))
-	var vehicles: Array[Vehicle] = [dozer, truck]
+	loader.setup(terrain, clods, _parked(WorldMap.LOADER_START))
 	for each in vehicles:
 		add_child(each)
 	trees.setup(terrain, vehicles)
@@ -138,8 +140,8 @@ func blast(pos: Vector3) -> void:
 		# Light pieces are thrown far, heavy slabs heave up and drop close by.
 		var throw := clampf(pow(0.5 / pieces[i].radius, 0.4), 0.6, 1.4)
 		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3))
-	dozer.hit_by_blast(pos, CRATER_RADIUS)
-	truck.hit_by_blast(pos, CRATER_RADIUS)
+	for each in vehicles:
+		each.hit_by_blast(pos, CRATER_RADIUS)
 	trees.hit_by_blast(pos, CRATER_RADIUS)
 	_flash(pos)
 	for stick: Dynamite in _sticks.get_children():
@@ -250,7 +252,9 @@ func set_driving(on: bool) -> void:
 	vehicle.release()
 	if on:
 		var eye := camera.global_position
-		vehicle = dozer if eye.distance_to(dozer.global_position) <= eye.distance_to(truck.global_position) else truck
+		for each in vehicles:
+			if eye.distance_to(each.global_position) < eye.distance_to(vehicle.global_position):
+				vehicle = each
 		_orbit = Vector2(0.0, -0.35)
 		_heading = _vehicle_heading()
 
@@ -279,6 +283,7 @@ func _process(delta: float) -> void:
 		vehicle.throttle = -move.z
 		vehicle.steer = move.x
 		vehicle.lift = move.y
+		vehicle.tipping = Input.is_physical_key_pressed(KEY_C)
 		_chase(delta)
 	else:
 		var speed := 60.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 25.0

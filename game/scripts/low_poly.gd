@@ -2,6 +2,13 @@ class_name LowPoly
 extends RefCounted
 ## Builds flat shaded meshes, coloured per vertex, out of simple solids.
 
+## Colours the machines share.
+const STEEL := Color(0.42, 0.43, 0.45)
+const BLACK := Color(0.07, 0.07, 0.08)
+const GLASS := Color(0.2, 0.36, 0.44)
+const LAMP := Color(1.0, 0.95, 0.75)
+const SOIL := Color(0.33, 0.25, 0.18)
+
 var material := StandardMaterial3D.new()
 var _st: SurfaceTool
 
@@ -20,6 +27,14 @@ func build(shape: Callable) -> ArrayMesh:
 	var mesh := _st.commit()
 	mesh.surface_set_material(0, material)
 	return mesh
+
+
+## Builds a mesh and shows it under `parent`.
+func add(parent: Node3D, shape: Callable) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.mesh = build(shape)
+	parent.add_child(instance)
+	return instance
 
 
 ## Side outline given as (z, y) points, stretched across x.

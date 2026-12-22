@@ -17,8 +17,15 @@ const RAYS_Z: Array[float] = [-3.2, -1.1, 1.1, 3.2]
 var throttle := 0.0
 var steer := 0.0
 var lift := 0.0
-## Dirt that holds the vehicle back.
+## The driver holds the key that tips the bucket.
+var tipping := false
+## Dirt that holds the vehicle back: carried, or pushed in front of the blade.
 var load_dirt := 0.0
+## Dirt, as radius cubed, that the vehicle can carry.
+var capacity := 0.0
+## Dirt taken straight from the ground, and dirt dropped again as clods.
+var dug := 0.0
+var dumped := 0.0
 var grounded := 0
 ## Depth of the vehicle's bottom below the water, 0 on dry land.
 var wading := 0.0
@@ -33,6 +40,7 @@ var _clods: ClodPool
 var _start: Vector3
 var _waiting := true
 var _tick := 0
+var _tidy_at := 0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
@@ -97,6 +105,43 @@ func release() -> void:
 	throttle = 0.0
 	steer = 0.0
 	lift = 0.0
+	tipping = false
+
+
+func room() -> float:
+	return maxf(0.0, capacity - load_dirt)
+
+
+## Picks up loose clods inside a box, given in the space of `frame`.
+func _collect(frame: Transform3D, box: AABB) -> void:
+	load_dirt += _clods.collect(frame, box, room())
+
+
+## Cuts a box out of the ground and returns its dirt. Slivers left hanging are cleared a bit later.
+func _cut(frame: Transform3D, half: Vector3) -> float:
+	var dirt := _terrain.scoop(frame, half) / VOLUME_PER_DIRT
+	if dirt > 0.05 and _tidy_at < _tick:
+		_tidy_at = _tick + 45
+	return dirt
+
+
+## Moves a box of ground into the load.
+func _take_ground(frame: Transform3D, half: Vector3) -> void:
+	var dirt := _cut(frame, half)
+	load_dirt += dirt
+	dug += dirt
+
+
+## Drops up to `dirt` of the load as one clod.
+func _spill(dirt: float, spot: Vector3, velocity: Vector3) -> void:
+	var used := _clods.spill(dirt, _terrain.surface_above(spot), velocity)
+	load_dirt = maxf(0.0, load_dirt - used)
+	dumped += used
+
+
+## Where the machine digs.
+func _work_spot() -> Vector3:
+	return global_position
 
 
 static func _add_box(body: PhysicsBody3D, center: Vector3, size: Vector3) -> void:
@@ -163,6 +208,8 @@ func _physics_process(delta: float) -> void:
 	_drive()
 	_stay_in_arena()
 	_work(delta)
+	if _tick == _tidy_at:
+		_terrain.tidy(_work_spot())
 
 
 ## Sprung contact points under both sides. Each pulls towards the speed its track or wheel should have.

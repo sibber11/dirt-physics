@@ -35,7 +35,7 @@ func standing() -> int:
 ## Whether a shrub may grow here: dry, fairly level ground off the ramp, the fords and the parked vehicles.
 static func can_grow(x: float, z: float) -> bool:
 	var at := Vector2(x, z)
-	if maxf(absf(x), absf(z)) > EDGE or minf(at.distance_to(WorldMap.DOZER_START), at.distance_to(WorldMap.TRUCK_START)) < START_GAP or WorldMap.on_ramp(x, z):
+	if maxf(absf(x), absf(z)) > EDGE or WorldMap.start_distance(at) < START_GAP or WorldMap.on_ramp(x, z):
 		return false
 	if WorldMap.ford_at(x, z) > 0.0 and WorldMap.channel_distance(x, z) < WorldMap.FORD_BANK_HALF + 3.0:
 		return false

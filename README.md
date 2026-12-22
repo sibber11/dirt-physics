@@ -12,7 +12,7 @@ Map: hills to dig in the middle, a river below the northern cliff and a side can
 Each has a shallow ford, and a ramp north of the river ford climbs to the plateau. The layout is in
 `game/scripts/world_map.gd`; `dirt.gdshader` repeats the canal curves, so change both together.
 The ground is diggable everywhere. Grass and shrubs go where it is dug or buried, and vehicles flatten shrubs. Trees fall when blasted, rammed
-or dug out, and sink away after 20 s. Water slows the dozer but does not flow: a breached bank floods
+or dug out, and sink away after 20 s. Water slows vehicles but does not flow: a breached bank floods
 only a strip beside the canal.
 
 Tests, headless: `game/tests/run_all.sh /full/path/to/godot`
@@ -30,7 +30,12 @@ Slabs and lumps crumble while they are pushed.
 
 Dump truck: F gets into the nearest vehicle, WASD drives and steers like a car. Clods that fall into the
 bed stay there: push dirt off a ledge with the dozer, or blast next to it. On flat ground, back up to a
-pile and hold E to load from behind. Hold Q to tip the load out. `vehicle.gd` holds what both share.
+pile and hold E to load from behind. Hold Q to tip the load out. `vehicle.gd` holds what all vehicles share.
+
+Loader: the blue machine on tracks fills the truck on flat ground. Q lowers the bucket, and driving forward
+fills it from the ground or from loose clods. Hold E to raise it all the way, drive up to the side of the
+truck's bed until almost touching, and hold C to tip it out. Three buckets fill the truck.
+`crawler.gd` holds what it shares with the dozer.
 
 Cost of digging, headless: `<godot> --headless --path game -s tests/dozer_cost.gd`
 

@@ -24,18 +24,14 @@ const LOADING_SPEED := 1.5
 
 ## 0 with the bed down, TIP_ANGLE when fully tipped.
 var tip := 0.0
-## Dirt taken straight from the ground.
-var dug := 0.0
-## Dirt tipped out again.
-var dumped := 0.0
 
 var _model := DumpTruckModel.new()
 var _bites := 0
-var _tidy_at := 0
 
 
 func _init() -> void:
 	super()
+	capacity = CAPACITY
 	side_x = DumpTruckModel.WHEEL_X
 	engine.top_speed = [7.0, 12.0, 17.0]
 	# A full bed is slow in third gear but never stalls the engine.
@@ -47,10 +43,6 @@ func _init() -> void:
 		_add_box(self, Vector3(side * 2.4, 2.9, 1.5), Vector3(0.3, 1.6, 6.0))
 	_add_box(self, Vector3(0, 2.9, 4.4), Vector3(4.8, 1.6, 0.3))
 	add_child(_model)
-
-
-func room() -> float:
-	return maxf(0.0, CAPACITY - load_dirt)
 
 
 ## Turns like a car: only while rolling, and the other way round in reverse.
@@ -69,13 +61,16 @@ func status() -> String:
 func _work(delta: float) -> void:
 	tip = move_toward(tip, TIP_ANGLE if lift < 0.0 else 0.0, TIP_SPEED * delta)
 	if tip == 0.0:
-		load_dirt += _clods.collect(global_transform, BED, room())
+		_collect(global_transform, BED)
 		if lift > 0.0 and _tick % BITE_EVERY == 0:
 			_bite()
 	elif tip > SLIDE_ANGLE and load_dirt > 0.0 and _tick % SPILL_EVERY == 0:
-		_spill()
-	if _tick == _tidy_at:
-		_terrain.tidy(global_transform * Vector3(0, 0, BITE_Z[0]))
+		var spot := global_transform * Vector3(randf_range(-1.8, 1.8), 1.6, randf_range(5.2, 6.2))
+		_spill(load_dirt, spot, linear_velocity + global_basis.z * 2.5)
+
+
+func _work_spot() -> Vector3:
+	return global_transform * Vector3(0, 0, BITE_Z[0])
 
 
 ## Moves a layer of the ground behind the truck into the bed.
@@ -88,19 +83,7 @@ func _bite() -> void:
 	if hit.is_empty():
 		return
 	var depth := BITE_DEPTH * minf(1.0, room())
-	var frame := Transform3D(global_basis, hit.position + global_basis.y * (BITE.y - depth))
-	var dirt := _terrain.scoop(frame, BITE) / VOLUME_PER_DIRT
-	load_dirt += dirt
-	dug += dirt
-	if dirt > 0.05 and _tidy_at < _tick:
-		_tidy_at = _tick + 45
-
-
-func _spill() -> void:
-	var spot := global_transform * Vector3(randf_range(-1.8, 1.8), 1.6, randf_range(5.2, 6.2))
-	var used := _clods.spill(load_dirt, _terrain.surface_above(spot), linear_velocity + global_basis.z * 2.5)
-	load_dirt = maxf(0.0, load_dirt - used)
-	dumped += used
+	_take_ground(Transform3D(global_basis, hit.position + global_basis.y * (BITE.y - depth)), BITE)
 
 
 func _process(delta: float) -> void:
