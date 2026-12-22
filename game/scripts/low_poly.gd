@@ -32,11 +32,11 @@ func prism(outline: PackedVector2Array, x: float, width: float, color: Color) ->
 	for i in outline.size():
 		var a := outline[i]
 		var b := outline[(i + 1) % outline.size()]
-		face([at.call(a, 0), at.call(b, 0), at.call(b, 1), at.call(a, 1)])
+		face([at.call(a, 0), at.call(a, 1), at.call(b, 1), at.call(b, 0)])
 	var caps := Geometry2D.triangulate_polygon(outline)
 	for i in range(0, caps.size(), 3):
 		var t := [outline[caps[i]], outline[caps[i + 1]], outline[caps[i + 2]]]
-		if (t[1] - t[0]).cross(t[2] - t[0]) > 0.0:
+		if (t[1] - t[0]).cross(t[2] - t[0]) < 0.0:
 			t.reverse()
 		face([at.call(t[2], 0), at.call(t[1], 0), at.call(t[0], 0)])
 		face([at.call(t[0], 1), at.call(t[1], 1), at.call(t[2], 1)])
@@ -85,9 +85,9 @@ func lathe(base: Vector3, profile: PackedVector2Array, sides: int, color: Color,
 		var high := profile[band + 1]
 		for i in sides:
 			if high.x > 0.0:
-				face([ring.call(i, low), ring.call(i, high), ring.call(i + 1, high), ring.call(i + 1, low)])
+				face([ring.call(i, low), ring.call(i + 1, low), ring.call(i + 1, high), ring.call(i, high)])
 			else:
-				face([ring.call(i, low), ring.call(i, high), ring.call(i + 1, low)])
+				face([ring.call(i, low), ring.call(i + 1, low), ring.call(i, high)])
 	var top := []
 	var bottom := []
 	for i in sides:
