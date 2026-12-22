@@ -3,7 +3,6 @@ extends RigidBody3D
 ## Tracked bulldozer. The blade cuts real terrain and turns it into loose clods, which it pushes
 ## until they come to rest and become terrain again. Forward is -Z, y = 0 is the track bottom.
 
-const MAX_SPEED := 9.0
 const TURN_SPEED := 1.1
 const LOWERED := -0.9
 const LEVEL := 0.0
@@ -23,7 +22,7 @@ const MAX_SPOIL := 6.0
 const SPILLS_PER_TICK := 8
 ## Less than this waits in the blade while moving, so it becomes lumps and not a dribble of crumbs.
 const SHAVINGS := 0.4
-## Dirt in front of the blade that slows the dozer the most.
+## Dirt in front of the blade that slows turning and grinds clods the most.
 const FULL_LOAD := 22.0
 const GRIP := 1.1
 const RESPONSE := 12.0
@@ -43,6 +42,7 @@ var spoil := 0.0
 var blocked := false
 var grounded := 0
 
+var engine := DozerEngine.new()
 var _terrain: DirtTerrain
 var _clods: ClodPool
 var _start: Vector3
@@ -142,23 +142,24 @@ func _physics_process(delta: float) -> void:
 		freeze = false
 		flip_upright()
 	_tick += 1
+	engine.run(throttle, load_dirt, delta)
 	_drive()
 	_stay_in_arena()
 	_move_blade(delta)
 	_dig()
 	if _tick % 4 == 0:
 		var box := AABB(Vector3(-BLADE_WIDTH / 2.0 - 0.3, -1.0, -5.5), Vector3(BLADE_WIDTH + 0.6, 5.5, 5.7))
-		load_dirt = _clods.carried(_blade_frame(), box, linear_velocity.length() > 0.7)
+		load_dirt = _clods.carried(_blade_frame(), box, linear_velocity.length(), delta * 4.0)
 
 
 ## Sprung contact points under both tracks. Each pulls towards the speed its track should have.
 func _drive() -> void:
 	var up := global_basis.y
 	var push := clampf(load_dirt / FULL_LOAD, 0.0, 1.0)
-	var target := throttle * MAX_SPEED * (1.0 - 0.65 * push if throttle > 0.0 else 0.8)
+	var target := engine.track_speed(throttle, load_dirt)
 	if blocked and target > 0.0:
 		target = 0.0
-	var spin := -steer * TURN_SPEED * (1.0 - 0.4 * push)
+	var spin := 0.0 if engine.stalled else -steer * TURN_SPEED * (1.0 - 0.4 * push)
 	var share := mass / (RAYS_Z.size() * 2.0)
 	var center := global_transform * center_of_mass
 	var space := get_world_3d().direct_space_state
@@ -219,8 +220,8 @@ func _move_blade(delta: float) -> void:
 
 func _dig() -> void:
 	var frame := _blade_frame()
-	# A parked dozer leaves the ground alone, even when dirt landing nearby shifts its blade.
-	var working := linear_velocity.length() > 0.5 or lift < 0.0
+	# Parked or braking, the blade leaves the ground alone, even when the dozer rocks or dirt shifts it.
+	var working := forward_speed() > 0.5 or steer != 0.0 or lift < 0.0
 	if working and blade_setting < CUTTING and forward_speed() > -0.3 and (_last_cut == Vector3.INF or frame.origin.distance_to(_last_cut) > CUT_STEP):
 		blocked = spoil > MAX_SPOIL
 		if not blocked:

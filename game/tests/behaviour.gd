@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -243,8 +243,9 @@ func _test_push() -> void:
 	var waits := 0
 	var tilt := 0.0
 	var slowest := INF
+	d.engine.shift(1)
 	d.throttle = 1.0
-	for i in 420:
+	for i in 720:
 		var t := Time.get_ticks_usec()
 		await physics_frame
 		var ms: float = Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
@@ -256,17 +257,20 @@ func _test_push() -> void:
 		if i > 60:
 			slowest = minf(slowest, d.forward_speed())
 	var end := d.global_position
-	print("INFO  physics avg %.2f ms, worst %.2f ms; ticks waiting for clods %d; live %d; tilt %.0f; slowest %.1f" % [spent / 420.0, worst, waits, main.clods.live.size(), tilt, slowest])
+	print("INFO  physics avg %.2f ms, worst %.2f ms; ticks waiting for clods %d; live %d; tilt %.0f; slowest %.1f" % [spent / 720.0, worst, waits, main.clods.live.size(), tilt, slowest])
 	check(start_z - end.z > 20.0, "pushed %.1f units ahead" % (start_z - end.z))
+	check(not d.engine.stalled, "first gear did not stall")
+	check(main.clods.crumbled >= 5, "%d clods crumbled in front of the blade" % main.clods.crumbled)
 	check(peak_load > 5.0, "pile in front of the blade reached %.1f dirt" % peak_load)
 	d.throttle = -1.0
 	await ticks(150)
 	d.throttle = 0.0
 	await ticks(30)
 	var parked_at: float = d.cut_dirt
+	var crumbled_at: int = main.clods.crumbled
 	var t := await settle()
 	await ticks(180)
-	check(d.cut_dirt == parked_at, "parked with the blade down, digs nothing")
+	check(d.cut_dirt == parked_at and main.clods.crumbled == crumbled_at, "parked with the blade down, digs and crumbles nothing")
 	var ledger: float = d.cut_dirt
 	var depth := 0.0
 	for x in 7: for z in 25:
@@ -277,8 +281,9 @@ func _test_push() -> void:
 	print("INFO  terrain volume %.0f -> %.0f, of %.0f cut" % [before, after, ledger * Dozer.VOLUME_PER_DIRT])
 	check(absf(after - before) < 0.25 * ledger * Dozer.VOLUME_PER_DIRT, "real ground volume changed by %.0f%% of the dirt moved" % (100.0 * (after - before) / (ledger * Dozer.VOLUME_PER_DIRT)))
 	var ridge := -INF
-	for z in 24:
-		ridge = maxf(ridge, ground(0, end.z - 4.0 - z * 0.5).y - main.terrain.generator.height_at(0, end.z - 4.0 - z * 0.5))
+	for z in 24: for x in range(-5, 6):
+		var at := Vector2(end.x + x, end.z - 4.0 - z * 0.5)
+		ridge = maxf(ridge, ground(at.x, at.y).y - main.terrain.generator.height_at(at.x, at.y))
 	check(ridge > 1.0, "left a pile %.1f above the old ground" % ridge)
 
 
@@ -286,6 +291,7 @@ func _test_fill() -> void:
 	var d: Dozer = main.dozer
 	main.blast(ground(0, 0))
 	await settle()
+	d.engine.shift(1)
 	var bowl := Vector3i(-7, -25, -7)
 	var size := Vector3i(14, 40, 14)
 	var before := volume(bowl, size)
@@ -294,7 +300,7 @@ func _test_fill() -> void:
 		var from := Vector3(sin(angle), 0, cos(angle)) * 32.0
 		await park(from.x, from.z, -from.normalized(), Dozer.LOWERED)
 		d.throttle = 1.0
-		for i in 420:
+		for i in 600:
 			await physics_frame
 			if Vector2(d.global_position.x, d.global_position.z).length() < 13.0:
 				break
@@ -307,7 +313,7 @@ func _test_fill() -> void:
 	# Climb out of what is left of the crater.
 	await park(0, 0, Vector3.FORWARD, Dozer.LEVEL)
 	d.throttle = 1.0
-	await ticks(420)
+	await ticks(600)
 	check(d.global_position.z < -12.0, "climbed out of the crater to %.1f" % d.global_position.z)
 	d.throttle = 0.0
 	await settle()
@@ -415,11 +421,19 @@ func _test_controls() -> void:
 	var cam: Camera3D = main.camera
 	var gap := cam.global_position.distance_to(d.global_position)
 	check(gap > 4.0 and gap < 26.0 and not cam.is_position_behind(d.global_position) and not main.terrain.is_solid(cam.global_position), "camera follows %.1f units away" % gap)
+	press(KEY_3, true)
+	press(KEY_3, false)
+	await ticks(2)
+	check(d.engine.gear == 3, "key 3 selects gear 3")
 	press(KEY_W, false)
 	press(KEY_Q, false)
+	d.engine.stalled = true
+	press(KEY_G, true)
+	press(KEY_G, false)
 	press(KEY_E, true)
 	await ticks(100)
 	press(KEY_E, false)
+	check(not d.engine.stalled, "G restarts a stalled engine")
 	check(d.blade_setting == Dozer.RAISED, "E raises the blade to %.1f" % d.blade_setting)
 	press(KEY_F, true)
 	press(KEY_F, false)
@@ -438,3 +452,53 @@ func _test_controls() -> void:
 	check(LimitPanel.starting_limit() == main.clods.capacity, "the chosen limit is kept for R")
 	await ticks(120)
 	await settle()
+
+
+func _test_gears() -> void:
+	var d: Dozer = main.dozer
+	var speeds := []
+	for gear: int in [1, 2, 3]:
+		await park(0, 45, Vector3.FORWARD, 1.5)
+		d.engine.shift(gear)
+		d.throttle = 1.0
+		var fastest := 0.0
+		for i in 150:
+			await physics_frame
+			fastest = maxf(fastest, d.forward_speed())
+		speeds.append(snappedf(fastest, 0.1))
+	check(speeds[0] < 6.0 and speeds[1] > 7.5 and speeds[2] > 11.0, "top speed in gears 1, 2, 3: %s" % [speeds])
+	# The same dig in each gear, until it stalls or 11 seconds pass.
+	var stalls := []
+	for gear: int in [1, 2, 3]:
+		await park(-45 + gear * 20, 40, Vector3.FORWARD, Dozer.LOWERED)
+		d.engine.shift(gear)
+		d.throttle = 1.0
+		var t := 0
+		var heaviest := 0.0
+		while t < 660 and not d.engine.stalled:
+			await physics_frame
+			heaviest = maxf(heaviest, d.load_dirt)
+			t += 1
+		print("INFO  gear %d: stalled %s after %.1fs, heaviest load %.1f" % [gear, d.engine.stalled, t / 60.0, heaviest])
+		stalls.append(t if d.engine.stalled else 99999)
+		if gear < 3:
+			d.throttle = 0.0
+			d.engine.start()
+			await settle()
+	check(stalls[0] == 99999 and stalls[1] < 660 and stalls[2] < stalls[1], "first gear pushes on, second stalls late, third stalls early")
+	await ticks(60)
+	var from := d.global_position
+	await ticks(60)
+	check(d.global_position.distance_to(from) < 0.5, "a stalled dozer stays put")
+	d.throttle = 0.0
+	d.engine.start()
+	await ticks(70)
+	check(not d.engine.stalled and d.engine.rpm >= DozerEngine.IDLE - 1.0, "engine restarted")
+	d.throttle = -1.0
+	await ticks(30)
+	var cut_before: float = d.cut_dirt
+	await ticks(60)
+	check(d.global_position.distance_to(from) > 4.0 and not d.engine.stalled, "backs away from the pile after restarting")
+	d.throttle = 0.0
+	await settle()
+	check(d.cut_dirt == cut_before, "reversing and braking cut nothing")

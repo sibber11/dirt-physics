@@ -213,6 +213,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_T: stress_test()
 			KEY_F: set_driving(not driving)
 			KEY_X: dozer.flip_upright()
+			KEY_G: dozer.engine.start()
+			KEY_1, KEY_2, KEY_3:
+				if driving:
+					dozer.engine.shift(event.physical_keycode - KEY_0)
 			KEY_R: get_tree().reload_current_scene()
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -243,6 +247,16 @@ func _chase(delta: float) -> void:
 	camera.position = hit.position.lerp(focus, 0.08) if not hit.is_empty() else spot
 
 
+func _engine_text() -> String:
+	var engine := dozer.engine
+	if engine.is_starting():
+		return "engine starting..."
+	if engine.stalled:
+		return "ENGINE STALLED: press G. Back up, raise the blade or use a lower gear"
+	var text := "gear %d   engine %.0f rpm   load %.0f%%" % [engine.gear, engine.rpm, engine.strain(dozer.load_dirt) * 100.0]
+	return text + ("   TOO HEAVY FOR THIS GEAR" if dozer.throttle > 0.0 and engine.strain(dozer.load_dirt) > 1.1 else "")
+
+
 func _blade_text() -> String:
 	if dozer.blade_setting >= Dozer.CUTTING:
 		return "raised"
@@ -268,11 +282,11 @@ func _process(delta: float) -> void:
 		_worst_shown = _worst_ms
 		_worst_ms = 0.0
 		_worst_timer = 0.0
-	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d / %d   merge queue %d   merged %d   broken slabs %d\n\nClick to capture mouse   WASD QE move, Shift fast   LMB place dynamite   Space detonate\nRMB instant blast   T ten blasts   R reset   Esc free mouse   F %s dozer%s" % [
+	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d / %d   merge queue %d   merged %d   broken %d\n\nClick to capture mouse   WASD QE move, Shift fast   LMB place dynamite   Space detonate\nRMB instant blast   T ten blasts   R reset   Esc free mouse   F %s dozer%s" % [
 		Engine.get_frames_per_second(), _worst_shown,
 		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
 		clods.live.size(), clods.capacity, clods.queue_size(), clods.merged, clods.split,
 		"leave" if driving else "drive",
-		"\nWASD drive   Q lower blade   E raise blade   X flip upright   blade %s   load %.0f%%%s" % [
-			_blade_text(), minf(dozer.load_dirt / Dozer.FULL_LOAD, 1.0) * 100.0,
+		"\nWASD drive   Q lower blade   E raise blade   X flip upright   1 2 3 gears   G start engine\nblade %s   %s%s" % [
+			_blade_text(), _engine_text(),
 			"   WAITING FOR FREE CLODS" if dozer.blocked else ""] if driving else ""]

@@ -18,6 +18,8 @@ Cost of one blast, headless: `<godot> --headless --path game -s tests/blast_cost
 
 Dozer: F gets in or out, WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
 level spreads, raised only pushes. The blade turns terrain into clods, so it needs free clods to dig.
+Gears are 1 (slow, strong), 2 and 3 (fast, weak). Too much dirt for the gear stalls the engine; G restarts it.
+Slabs and lumps crumble while they are pushed.
 Cost of digging, headless: `<godot> --headless --path game -s tests/dozer_cost.gd`
 
 The slider at the top right changes the clod limit while playing (Esc frees the mouse). It survives R

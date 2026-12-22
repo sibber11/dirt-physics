@@ -25,6 +25,14 @@ const MAX_AGE := 12.0
 const PERCHED_TIME := 1.5
 ## A slab breaks when a hit changes its speed by more than this in one tick.
 const BREAK_SPEED := 9.0
+## Seconds of typical pushing a slab survives; lumps last LUMP_TOUGHNESS times longer.
+const SLAB_STRENGTH := Vector2(1.0, 3.0)
+const LUMP_TOUGHNESS := 2.5
+const PUSHING_SPEED := 0.7
+## Pushed dirt that grinds clods at full rate.
+const GRINDING_LOAD := 15.0
+## Clods stop crumbling when less than this share of the pool is free.
+const CRUMBLE_RESERVE := 0.15
 ## Merges are applied in batches so neighbours share one terrain rebuild.
 const BATCH_INTERVAL := 0.1
 const BATCH_SIZE := 12
@@ -51,6 +59,9 @@ class Clod:
 	var still: float
 	var queued: bool
 	var velocity: Vector3
+	## Grinding in front of the blade. The clod crumbles when wear passes strength.
+	var wear: float
+	var strength: float
 
 class Heap:
 	var clods: Array[Clod] = []
@@ -67,6 +78,8 @@ var lost := 0
 ## Thrown over the edge of the arena.
 var flung_out := 0
 var split := 0
+## Part of split: ground down by the dozer instead of broken by a landing.
+var crumbled := 0
 var mounds := 0
 var dirt_launched := 0.0
 var dirt_returned := 0.0
@@ -81,6 +94,7 @@ var _queue: Array[Clod] = []
 var _pending: Array[Array] = []
 var _heaps := {}
 var _batch_timer := 0.0
+var _last_load := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
@@ -205,6 +219,8 @@ func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
 	clod.still = 0.0
 	clod.queued = false
 	clod.velocity = velocity
+	clod.wear = 0.0
+	clod.strength = randf_range(SLAB_STRENGTH.x, SLAB_STRENGTH.y) * (1.0 if clod.size == Size.SLAB else LUMP_TOUGHNESS)
 	clod.mesh.scale = Vector3.ONE * clod.radius
 	clod.body.global_transform = Transform3D(Basis.from_euler(Vector3(randf(), randf(), randf()) * TAU), pos)
 	clod.body.collision_layer = CRUMB_LAYER if clod.size == Size.CRUMB else LAYER
@@ -238,8 +254,12 @@ func spill(dirt: float, pos: Vector3, velocity: Vector3) -> float:
 	return 0.0
 
 
-## Dirt inside a box, given in the space of `frame`. Pushed dirt is kept from merging.
-func carried(frame: Transform3D, box: AABB, pushing: bool) -> float:
+## Dirt inside a box, given in the space of `frame`. Pushed dirt is kept from merging and wears
+## down: faster in a heavy pile or at speed. At most one clod crumbles per call.
+func carried(frame: Transform3D, box: AABB, speed: float, delta: float) -> float:
+	var pushing := speed > PUSHING_SPEED
+	var grind := (0.4 + 0.6 * _last_load / GRINDING_LOAD) * clampf(speed / 3.0, 0.5, 2.0) * delta
+	var worn: Clod = null
 	var inverse := frame.affine_inverse()
 	var total := 0.0
 	for clod in live:
@@ -248,6 +268,14 @@ func carried(frame: Transform3D, box: AABB, pushing: bool) -> float:
 			if pushing:
 				clod.still = 0.0
 				clod.age = minf(clod.age, 3.0)
+				if clod.size != Size.CRUMB:
+					clod.wear += grind
+					if clod.wear > clod.strength:
+						worn = clod
+	_last_load = total
+	if worn != null and available() > capacity * CRUMBLE_RESERVE and _break(worn, worn.body.linear_velocity, 1.0):
+		live.erase(worn)
+		crumbled += 1
 	return total
 
 
@@ -323,13 +351,14 @@ func _touches_ground(clod: Clod) -> bool:
 	return terrain.touches(clod.body.global_position, clod.radius + 0.3)
 
 
-## Splits a slab into smaller pieces that carry its dirt. False when the pool has none spare.
-func _break(clod: Clod, velocity: Vector3) -> bool:
+## Splits a clod into smaller pieces that carry its dirt. False when the pool has none spare.
+func _break(clod: Clod, velocity: Vector3, kick := 4.0) -> bool:
 	var pieces: Array[Clod] = []
 	var weight := 0.0
-	for size: int in [Size.LUMP, Size.LUMP, Size.LUMP, Size.CRUMB, Size.CRUMB, Size.CRUMB, Size.CRUMB]:
-		if not _free[size].is_empty():
-			var piece: Clod = _free[size].pop_back()
+	var lumps := 3 if clod.size == Size.SLAB else 1
+	for i in lumps + 4:
+		var piece := _take_smaller(Size.LUMP if i < lumps else Size.CRUMB, clod.radius * 0.8)
+		if piece != null:
 			pieces.append(piece)
 			weight += pow(piece.radius, 3.0)
 	if pieces.size() < 3:
@@ -339,11 +368,20 @@ func _break(clod: Clod, velocity: Vector3) -> bool:
 	var pos := clod.body.global_position
 	for piece in pieces:
 		var side := Vector3(randfn(0, 1), absf(randfn(0, 1)), randfn(0, 1)).normalized()
-		launch(piece, pos + side * clod.radius * 0.5, velocity + side * randf_range(2.0, 6.0),
+		launch(piece, pos + side * clod.radius * 0.5, velocity + side * kick * randf_range(0.5, 1.5),
 			clod.dirt * pow(piece.radius, 3.0) / weight)
 	split += 1
 	_release(clod)
 	return true
+
+
+## An idle clod of this size below a radius, or null. Looks at a few only, to stay quick.
+func _take_smaller(size: Size, limit: float) -> Clod:
+	var list := _free[size]
+	for i in range(list.size() - 1, maxi(-1, list.size() - 9), -1):
+		if list[i].radius < limit:
+			return list.pop_at(i)
+	return null
 
 
 func _add_to_heap(clod: Clod, pos: Vector3) -> void:
