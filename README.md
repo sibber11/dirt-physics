@@ -8,6 +8,13 @@ Fedora: download `godot.linuxbsd.editor.x86_64.zip` from
 https://github.com/Zylann/godot_voxel/releases/tag/v1.7, unzip it, copy `game/` over
 without `game/.godot`, run `<godot> --path game --import` once, then `<godot> --path game`.
 
+Map: hills to dig in the middle, a river below the northern cliff and a side canal in the west.
+Each has a shallow ford, and a ramp north of the river ford climbs to the plateau. The layout is in
+`game/scripts/world_map.gd`; `dirt.gdshader` repeats the canal curves, so change both together.
+Everything is diggable. Grass goes where the ground is dug or buried. Trees fall when blasted, rammed
+or dug out, and sink away after 20 s. Water slows the dozer but does not flow: a breached bank floods
+only a strip beside the canal.
+
 Tests, headless: `game/tests/run_all.sh /full/path/to/godot`
 
 Frame times, opens a window for about 35 s: `<godot> --path game -s tests/bench.gd`

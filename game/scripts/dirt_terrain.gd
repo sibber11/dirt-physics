@@ -2,6 +2,9 @@ class_name DirtTerrain
 extends VoxelTerrain
 ## Diggable ground. One world unit is one voxel and stands for 0.5 m.
 
+## Dirt was dug from or dumped on the ground within `radius` of `center`.
+signal changed(center: Vector3, radius: float)
+
 const LAYER := 1
 const HALF := 96
 const BOTTOM := -32
@@ -15,7 +18,7 @@ var _probe_query := PhysicsShapeQueryParameters3D.new()
 
 
 func _init() -> void:
-	generator = HillsGenerator.new()
+	generator = HillsGenerator.new(HALF)
 	var transvoxel := VoxelMesherTransvoxel.new()
 	transvoxel.transitions_enabled = false
 	mesher = transvoxel
@@ -48,7 +51,7 @@ func is_solid(pos: Vector3) -> bool:
 	return tool.get_voxel_f(Vector3i(pos.round())) < 0.0
 
 
-## Removes a lumpy bowl of dirt. Returns the crater centre actually used.
+## Removes a lumpy bowl of dirt.
 func carve(center: Vector3, radius: float) -> void:
 	tool.mode = VoxelTool.MODE_REMOVE
 	tool.do_sphere(center, radius)
@@ -57,6 +60,7 @@ func carve(center: Vector3, radius: float) -> void:
 		var side := Vector3(cos(angle), randf_range(-0.35, 0.25), sin(angle))
 		tool.do_sphere(center + side * radius * 0.72, radius * randf_range(0.3, 0.45))
 	_remove_crumbs(center, ceili(radius) + 5)
+	changed.emit(center, radius * 1.15)
 
 
 ## Removes the dirt inside a box and returns its volume. Nothing below the bedrock is cut.
@@ -82,6 +86,7 @@ func scoop(frame: Transform3D, half: Vector3) -> float:
 					buffer.set_voxel_f(inside, x, y, z, VoxelBuffer.CHANNEL_SDF)
 	if volume > 0.0:
 		tool.paste(origin, buffer, 1 << VoxelBuffer.CHANNEL_SDF)
+		changed.emit(frame.origin, half.x)
 	return volume
 
 
@@ -150,6 +155,7 @@ static func _find_crumbs(buffer: VoxelBuffer, size: int) -> Array[Vector3i]:
 func deposit(ground: Vector3, normal: Vector3, clod_radius: float) -> void:
 	tool.mode = VoxelTool.MODE_ADD
 	tool.do_sphere(ground - normal * clod_radius * 0.7, clod_radius * 1.7)
+	changed.emit(ground, clod_radius * 1.55)
 
 
 ## Signed distance blended between the eight voxels around a point. Negative is dirt.

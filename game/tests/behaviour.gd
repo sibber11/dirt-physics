@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -72,7 +72,7 @@ func _run() -> void:
 	check(main.clods.is_settled(), "nothing left moving")
 	check(main.clods.lost == 0, "lost %d clods" % main.clods.lost)
 	check(main.clods.merged + main.clods.split + main.clods.flung_out == main.clods.launched, "launched %d = merged %d + broken %d + flung out %d" % [main.clods.launched, main.clods.merged, main.clods.split, main.clods.flung_out])
-	check(absf(main.clods.dirt_returned - main.clods.dirt_launched) <= 0.02 * main.clods.dirt_launched, "dirt thrown %.1f, returned %.1f" % [main.clods.dirt_launched, main.clods.dirt_returned])
+	check(absf(main.clods.dirt_returned + main.clods.dirt_flung_out - main.clods.dirt_launched) <= 0.02 * main.clods.dirt_launched, "dirt thrown %.1f, returned %.1f, flung out %.1f" % [main.clods.dirt_launched, main.clods.dirt_returned, main.clods.dirt_flung_out])
 	check(main.clods.merged == 0 or main.clods.mounds < main.clods.merged, "%d clods pooled into %d mounds" % [main.clods.merged, main.clods.mounds])
 	check(main.clods.available() == main.clods.capacity, "pool fully returned")
 	var loose := floating(44)
@@ -502,3 +502,151 @@ func _test_gears() -> void:
 	d.throttle = 0.0
 	await settle()
 	check(d.cut_dirt == cut_before, "reversing and braking cut nothing")
+
+
+## Drives forward until the check says stop. Returns the seconds taken, or INF.
+func drive_until(done: Callable, limit: float) -> float:
+	for i in int(limit * 60.0):
+		main.dozer.throttle = 1.0
+		await physics_frame
+		if done.call():
+			main.dozer.throttle = 0.0
+			return i / 60.0
+	main.dozer.throttle = 0.0
+	return INF
+
+
+## The dozer wades the ford and climbs the ramp to the plateau, touching no dirt.
+func _test_map() -> void:
+	var d: Dozer = main.dozer
+	var worst := 0.0
+	for x in range(-80, 81, 8): for z in range(-88, 89, 8):
+		if WorldMap.slope_at(x, z) < 0.5:
+			worst = maxf(worst, absf(ground(x, z).y - WorldMap.height_at(x, z)))
+	check(worst < 0.5, "terrain matches the map within %.2f" % worst)
+	await park(WorldMap.RIVER_FORD, -38, Vector3.FORWARD, 1.5)
+	var t: float = await drive_until(func(): return d.global_position.z < -74.0, 25.0)
+	check(t < INF, "crossed the ford in %.1f s, now at %s" % [t, d.global_position])
+	await park(WorldMap.RAMP_X.x - 6.0, -76.5, Vector3.RIGHT, 1.5)
+	t = await drive_until(func(): return d.global_position.x > WorldMap.RAMP_X.y + 6.0, 25.0)
+	check(t < INF and d.global_position.y > WorldMap.PLATEAU - 2.0, "climbed the ramp in %.1f s, now at %s" % [t, d.global_position])
+	check(main.clods.launched == 0, "drove without digging")
+
+
+func _test_cliff() -> void:
+	var top := WorldMap.CLIFF_Z - WorldMap.CLIFF_DEPTH - 3.0
+	var before := ground(60, top)
+	main.blast(before)
+	await settle()
+	check(ground(60, top).y < before.y - 2.0, "blast took %.1f off the cliff top" % (before.y - ground(60, top).y))
+
+
+## A tree on fairly flat, dry ground with nothing in the way for 24 units before it. Returns [foot, direction to drive].
+func tree_to_ram() -> Array:
+	var all: Array[Vector3] = main.trees.positions()
+	for foot in all:
+		for turn in 16:
+			var dir := Vector3.FORWARD.rotated(Vector3.UP, turn * TAU / 16.0)
+			var clear := true
+			for step in 24:
+				var at := foot - dir * step
+				clear = clear and maxf(absf(at.x), absf(at.z)) < 84.0 and at.z > -45.0 \
+						and WorldMap.channel_distance(at.x, at.z) > 15.0 and WorldMap.slope_at(at.x, at.z) < 0.4
+			for other in all:
+				var gap := other - foot
+				clear = clear and (other == foot or absf(gap.dot(dir.cross(Vector3.UP))) > 5.0 or gap.dot(dir) > 5.0 or gap.dot(dir) < -26.0)
+			if clear:
+				return [foot, dir]
+	return []
+
+
+func _test_trees() -> void:
+	var trees: Trees = main.trees
+	var d: Dozer = main.dozer
+	var total := trees.standing()
+	check(total == Trees.COUNT and trees.positions().all(func(p: Vector3): return Trees.can_grow(p.x, p.z)), "%d trees, all where they may grow" % total)
+	var target := tree_to_ram()
+	check(not target.is_empty(), "found a tree to ram")
+	if target.is_empty():
+		return
+	var foot: Vector3 = target[0]
+	var dir: Vector3 = target[1]
+	await park(foot.x - dir.x * 9.5, foot.z - dir.z * 9.5, dir, 1.5)
+	d.throttle = 0.4
+	for i in 420:
+		d.linear_velocity -= d.forward() * maxf(0.0, d.forward_speed() - 1.1)
+		await physics_frame
+	check(trees.standing() == total and (foot - d.global_position).dot(dir) > 3.0, "a creeping dozer is stopped by the trunk")
+	await park(foot.x - dir.x * 20.0, foot.z - dir.z * 20.0, dir, 1.5)
+	# Placing the dozer may clip the trunk, so count again.
+	check(trees.standing() == total, "still standing before the ram")
+	var jolt := 0.0
+	var last := d.linear_velocity
+	d.throttle = 1.0
+	for i in 240:
+		await physics_frame
+		if i > 60:
+			jolt = maxf(jolt, (d.linear_velocity - last).length())
+		last = d.linear_velocity
+		if trees.standing() < total and (d.global_position - foot).dot(dir) > 2.0:
+			break
+	d.throttle = 0.0
+	check(trees.standing() < total and jolt < 1.5, "ramming fells it, jolt %.2f" % jolt)
+	var before := trees.positions()
+	var at: Vector3 = before[0]
+	for p in before:
+		if p.y < 8.0 and main.terrain.contains(p, 13.0) and p.distance_to(foot) > 30.0:
+			at = p
+			break
+	main.blast(at + Vector3.RIGHT * 2.0)
+	var after := trees.positions()
+	var far := before.filter(func(p: Vector3): return p.distance_to(at) > 18.0)
+	check(not after.has(at) and far.all(func(p: Vector3): return after.has(p)), "blast felled %d nearby, spared the rest" % (before.size() - after.size()))
+	await settle()
+	await ticks(1400)
+	check(trees._logs.is_empty() and trees.get_child_count() == trees.standing() + trees._forests.size(), "fallen trees are cleaned up")
+
+
+func _test_grass() -> void:
+	var grass: Grass = main.grass
+	var total := grass.count()
+	check(total > 10000 and grass.count_near(Vector3.ZERO, 20.0) > 100, "%d tufts" % total)
+	check(grass.count_near(Vector3(30, 0, WorldMap.river_z(30)), 6.0) == 0, "none in the river")
+	main.terrain.scoop(Transform3D(Basis.IDENTITY, ground(-20, 20) + Vector3.DOWN * 9.0), Vector3(3, 1, 1))
+	await ticks(100)
+	check(grass.count() == total, "digging deep below leaves the grass")
+	var far := grass.count_near(Vector3(60, 0, 60), 15.0)
+	main.blast(ground(0, 0))
+	await ticks(10)
+	check(grass.count_near(Vector3.ZERO, 5.0) == 0, "blast removed the grass")
+	await settle()
+	check(grass.count_near(Vector3(60, 0, 60), 15.0) == far and far > 0, "%d far tufts untouched" % far)
+
+
+func _test_water() -> void:
+	var d: Dozer = main.dozer
+	var ford := Vector3(WorldMap.RIVER_FORD, WorldMap.FORD_BED, WorldMap.river_z(WorldMap.RIVER_FORD))
+	check(absf(Water.depth_at(ford) - 0.8) < 0.01 and Water.depth_at(ford + Vector3.UP * 2.0) == 0.0, "ford is %.1f deep" % Water.depth_at(ford))
+	check(Water.depth_at(Vector3(0, -9, 0)) == 0.0, "a hole in the middle of the map stays dry")
+	for gear: int in [1, 2]:
+		d.engine.shift(gear)
+		await park(0, 40, Vector3.FORWARD, 1.5)
+		await drive_until(func(): return false, 2.0)
+		var dry := d.forward_speed()
+		check(d.wading == 0.0, "not wading on the hills")
+		await park(-50, WorldMap.CANAL_FORD, Vector3.LEFT, 1.5)
+		# Lists, because a lambda cannot change a local number.
+		var speeds := []
+		var depths := [0.0]
+		var t: float = await drive_until(func():
+			depths.append(d.wading)
+			if d.wading > 0.7:
+				speeds.append(d.forward_speed())
+			return d.global_position.x < -76.0, 15.0)
+		var wet: float = speeds.reduce(func(a, b): return a + b, 0.0) / maxi(1, speeds.size())
+		check(t < INF and depths.max() > 0.6 and depths.max() < 1.1, "gear %d crossed the canal ford in %.1f s, %.2f deep" % [gear, t, depths.max()])
+		check(wet > dry * 0.5 and wet < dry * 0.8 and not d.engine.stalled, "gear %d wades at %.1f, drives at %.1f" % [gear, wet, dry])
+		await park(30, WorldMap.river_z(30), Vector3.BACK, 1.5)
+		var deep := d.wading
+		t = await drive_until(func(): return d.wading == 0.0 and d.global_position.z > WorldMap.river_z(30) + 9.0, 15.0)
+		check(deep > 2.5 and t < INF, "gear %d climbed out of %.1f deep water in %.1f s" % [gear, deep, t])

@@ -11,6 +11,8 @@ var terrain := DirtTerrain.new()
 var clods := ClodPool.new()
 var camera := Camera3D.new()
 var dozer := Dozer.new()
+var trees := Trees.new()
+var grass := Grass.new()
 var limit_panel := LimitPanel.new()
 var driving := false
 ## Chase camera angles, relative to where the dozer points.
@@ -66,6 +68,11 @@ func _build_world() -> void:
 	clods.setup(terrain, lump, LimitPanel.starting_limit())
 	dozer.setup(terrain, clods, DOZER_START)
 	add_child(dozer)
+	trees.setup(terrain, dozer)
+	add_child(trees)
+	grass.setup(terrain)
+	add_child(grass)
+	add_child(Water.new())
 	add_child(_sticks)
 
 	camera.position = Vector3(0, 16, 38)
@@ -118,6 +125,7 @@ func blast(pos: Vector3) -> void:
 		var throw := clampf(pow(0.5 / pieces[i].radius, 0.4), 0.6, 1.4)
 		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3))
 	dozer.hit_by_blast(pos, CRATER_RADIUS)
+	trees.hit_by_blast(pos, CRATER_RADIUS)
 	_flash(pos)
 	for stick: Dynamite in _sticks.get_children():
 		if stick.global_position.distance_to(pos) < CRATER_RADIUS * 1.6:

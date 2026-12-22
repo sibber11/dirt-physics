@@ -83,6 +83,8 @@ var crumbled := 0
 var mounds := 0
 var dirt_launched := 0.0
 var dirt_returned := 0.0
+## Carried over the edge by clods that were flung out.
+var dirt_flung_out := 0.0
 var _shapes: ClodShapes
 var _physics_material := PhysicsMaterial.new()
 ## Every clod that exists, by index. Indices past the limit are deleted once idle.
@@ -315,6 +317,7 @@ func _physics_process(delta: float) -> void:
 					print("clod lost at ", pos, " radius ", clod.radius, " age ", clod.age, " speed ", body.linear_velocity)
 				else:
 					flung_out += 1
+					dirt_flung_out += clod.dirt
 				live.remove_at(i)
 				_release(clod)
 			continue

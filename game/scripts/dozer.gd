@@ -27,6 +27,8 @@ const FULL_LOAD := 22.0
 const GRIP := 1.1
 const RESPONSE := 12.0
 const REACH := 0.35
+## Slowdown per unit of water over the tracks. It levels off, so deep water never stops the dozer.
+const WADING_DRAG := 0.67
 const RAYS_Z: Array[float] = [-3.2, -1.1, 1.1, 3.2]
 
 ## Driver input, each from -1 to 1.
@@ -41,6 +43,8 @@ var cut_dirt := 0.0
 var spoil := 0.0
 var blocked := false
 var grounded := 0
+## Depth of the track bottoms below the water, 0 on dry land.
+var wading := 0.0
 
 var engine := DozerEngine.new()
 var _terrain: DirtTerrain
@@ -71,7 +75,7 @@ func _init() -> void:
 	freeze = true
 	# Clods bounce off the dozer but cannot push it; their weight is felt through load_dirt.
 	collision_layer = ClodPool.LAYER
-	collision_mask = DirtTerrain.LAYER
+	collision_mask = DirtTerrain.LAYER | Trees.LAYER
 	physics_material_override = PhysicsMaterial.new()
 	physics_material_override.friction = 0.3
 	_add_box(self, Vector3(0, 1.8, 0), Vector3(5.6, 1.6, 7.2))
@@ -159,6 +163,8 @@ func _drive() -> void:
 	var target := engine.track_speed(throttle, load_dirt)
 	if blocked and target > 0.0:
 		target = 0.0
+	wading = Water.depth_at(global_position)
+	target /= 1.0 + WADING_DRAG * wading
 	var spin := 0.0 if engine.stalled else -steer * TURN_SPEED * (1.0 - 0.4 * push)
 	var share := mass / (RAYS_Z.size() * 2.0)
 	var center := global_transform * center_of_mass
