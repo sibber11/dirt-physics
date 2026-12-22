@@ -1,0 +1,24 @@
+# Dirt Blast
+
+Destructible dirt sandbox. Godot 4.7 with Voxel Tools 1.7 (custom editor build), Jolt physics.
+
+Mac: `tools/mac-app/macos_editor.app/Contents/MacOS/Godot --path game`
+
+Fedora: download `godot.linuxbsd.editor.x86_64.zip` from
+https://github.com/Zylann/godot_voxel/releases/tag/v1.7, unzip it, copy `game/` over
+without `game/.godot`, run `<godot> --path game --import` once, then `<godot> --path game`.
+
+Tests, headless: `game/tests/run_all.sh /full/path/to/godot`
+
+Frame times, opens a window for about 35 s: `<godot> --path game -s tests/bench.gd`
+
+Clod limits: `[dirt]` in `game/project.godot`. Mac 1200, Linux 500 (Linux is untested).
+Measure a machine, headless: `<godot> --headless --path game -s tests/ramp.gd -- 2000`
+Cost of one blast, headless: `<godot> --headless --path game -s tests/blast_cost.gd`
+
+Dozer: F gets in or out, WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
+level spreads, raised only pushes. The blade turns terrain into clods, so it needs free clods to dig.
+Cost of digging, headless: `<godot> --headless --path game -s tests/dozer_cost.gd`
+
+The slider at the top right changes the clod limit while playing (Esc frees the mouse). It survives R
+but not a restart; the lasting default is in `game/project.godot`.

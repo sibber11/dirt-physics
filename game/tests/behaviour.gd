@@ -1,0 +1,440 @@
+extends SceneTree
+## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls. tests/run_all.sh runs them in parallel.
+
+var failures := 0
+var main: Node3D
+
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	seed(int(args[1]) if args.size() > 1 else 1)
+	_run()
+
+
+func check(ok: bool, what: String) -> void:
+	print(("PASS  " if ok else "FAIL  ") + what)
+	failures += int(not ok)
+
+
+func ground(x: float, z: float) -> Vector3:
+	var hit: Dictionary = main.terrain.raycast_down(Vector3(x, 31, z), 62.0)
+	return hit.position if not hit.is_empty() else Vector3(x, -99, z)
+
+
+func settle(limit := 20.0) -> float:
+	var t := 0.0
+	while not main.clods.is_settled() and t < limit:
+		await physics_frame
+		t += 1.0 / 60.0
+	for i in 40:
+		await physics_frame
+	return t
+
+
+## Solid voxels around the origin that are not connected to the bottom layer.
+func floating(half: int) -> int:
+	var lo := Vector3i(-half, -30, -half)
+	var size := Vector3i(half * 2, 60, half * 2)
+	var tool: VoxelTool = main.terrain.tool
+	var solid := {}
+	for y in size.y: for z in size.z: for x in size.x:
+		var p := lo + Vector3i(x, y, z)
+		if tool.get_voxel_f(p) < 0.0:
+			solid[p] = true
+	var stack: Array[Vector3i] = []
+	for p: Vector3i in solid.keys():
+		if p.y == lo.y:
+			stack.append(p)
+			solid.erase(p)
+	while not stack.is_empty():
+		var p: Vector3i = stack.pop_back()
+		for d: Vector3i in [Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+			if solid.erase(p + d):
+				stack.append(p + d)
+	if not solid.is_empty():
+		print("INFO  floating at ", solid.keys().slice(0, 12))
+	return solid.size()
+
+
+func _run() -> void:
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	var waited := 0
+	while waited < 1200 and not (waited > 5 and main.terrain.is_ready()):
+		await physics_frame
+		waited += 1
+	check(main.terrain.is_ready(), "terrain ready after %d ticks" % waited)
+	check(ProjectSettings.get_setting("physics/3d/physics_engine") == "Jolt Physics", "Jolt selected")
+
+	var args := OS.get_cmdline_user_args()
+	await call("_test_" + (args[0] if args.size() > 0 else "single"))
+	check(main.clods.is_settled(), "nothing left moving")
+	check(main.clods.lost == 0, "lost %d clods" % main.clods.lost)
+	check(main.clods.merged + main.clods.split + main.clods.flung_out == main.clods.launched, "launched %d = merged %d + broken %d + flung out %d" % [main.clods.launched, main.clods.merged, main.clods.split, main.clods.flung_out])
+	check(absf(main.clods.dirt_returned - main.clods.dirt_launched) <= 0.02 * main.clods.dirt_launched, "dirt thrown %.1f, returned %.1f" % [main.clods.dirt_launched, main.clods.dirt_returned])
+	check(main.clods.merged == 0 or main.clods.mounds < main.clods.merged, "%d clods pooled into %d mounds" % [main.clods.merged, main.clods.mounds])
+	check(main.clods.available() == main.clods.capacity, "pool fully returned")
+	var loose := floating(44)
+	check(loose <= 2, "floating dirt voxels: %d" % loose)
+	print("FAILURES: %d" % failures)
+	quit(failures)
+
+
+func _test_single() -> void:
+	var before := ground(0, 0)
+	main.blast(before)
+	for i in 8:
+		await physics_frame
+	check(main.clods.launched > 30, "blast launched %d clods" % main.clods.launched)
+	var counts := [0, 0, 0]
+	var shapes := {}
+	var radii: Array = main.clods.live.map(func(c): return c.radius)
+	for c in main.clods.live:
+		counts[c.size] += 1
+		shapes[c.mesh.mesh] = true
+	check(counts[0] > counts[1] and counts[1] > counts[2] and counts[2] >= 3, "crumbs/lumps/slabs %s, radius %.2f to %.2f" % [counts, radii.min(), radii.max()])
+	var worst := 0.0
+	var heft := []
+	for c in main.clods._all.values():
+		var faces: PackedVector3Array = c.mesh.mesh.get_faces()
+		var volume := 0.0
+		for i in range(0, faces.size(), 3):
+			volume += faces[i].dot(faces[i + 2].cross(faces[i + 1])) / 6.0 * pow(c.radius, 3.0)
+		worst = maxf(worst, absf(c.body.mass / (volume * ClodPool.DENSITY * 3.0 / (4.0 * PI)) - 1.0))
+		heft.append(c.body.mass / pow(c.radius, 3.0))
+	check(worst < 0.01 and heft.max() > heft.min() * 1.5, "weight follows real volume within %.2f%%, thinnest to fullest shape %.2f to %.2f" % [worst * 100.0, heft.min(), heft.max()])
+	check(shapes.size() >= 40, "%d different shapes in one blast" % shapes.size())
+	var peak := 0.0
+	for i in 60:
+		await physics_frame
+		for c in main.clods.live:
+			peak = maxf(peak, c.body.global_position.y - before.y)
+	check(peak > 5.0, "clods flew %.1f units up" % peak)
+	check(ground(0, 0).y < before.y - 4.0, "crater %.1f deep" % (before.y - ground(0, 0).y))
+	var t: float = await settle()
+	check(main.clods.split > 0, "%d slabs broke on landing" % main.clods.split)
+	check(t + 1.0 < 10.0, "settled in %.1fs" % (t + 1.0))
+
+
+func _test_repeat() -> void:
+	for i in 6:
+		main.blast(ground(randf_range(-4, 4), randf_range(-4, 4)))
+		for tick in 20:
+			await physics_frame
+		var cut := floating(30)
+		await settle()
+		print("INFO  blast %d: %d floating after carving, %d after merging" % [i + 1, cut, floating(30)])
+	check(ground(0, 0).y > DirtTerrain.BEDROCK - 3.0, "bedrock holds at %.1f" % ground(0, 0).y)
+
+
+func _test_chain() -> void:
+	main.place_dynamite(ground(20, 0))
+	main.place_dynamite(ground(26, 0))
+	for i in 60:
+		await physics_frame
+	main._sticks.get_child(0).detonate()
+	for i in 30:
+		await physics_frame
+	check(main._sticks.get_child_count() == 0 and main.clods.launched > 75, "one stick set off the other")
+	await settle()
+
+
+func _test_stress() -> void:
+	main.stress_test()
+	for i in 20:
+		await physics_frame
+	check(main.clods.live.size() <= main.clods.capacity, "ten blasts, %d clods" % main.clods.live.size())
+	var worst := 0.0
+	var total := 0.0
+	for i in 300:
+		var start := Time.get_ticks_usec()
+		main.clods._physics_process(0.0)
+		var ms := (Time.get_ticks_usec() - start) / 1000.0
+		worst = maxf(worst, ms)
+		total += ms
+		await physics_frame
+	print("INFO  clod script per tick: avg %.2f ms, worst %.2f ms" % [total / 300, worst])
+	await settle()
+
+
+## Solid volume of a column of ground, counting partly filled voxels.
+func volume(from: Vector3i, size: Vector3i) -> float:
+	var buffer := VoxelBuffer.new()
+	buffer.create(size.x, size.y, size.z)
+	main.terrain.tool.copy(from, buffer, 1 << VoxelBuffer.CHANNEL_SDF, false)
+	var total := 0.0
+	for y in size.y: for z in size.z: for x in size.x:
+		total += DirtTerrain.filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF))
+	return total
+
+
+func ticks(count: int) -> void:
+	for i in count:
+		await physics_frame
+
+
+## Parks the dozer at a spot, facing a direction, with the blade at a height.
+func park(x: float, z: float, facing: Vector3, blade: float) -> void:
+	var d: Dozer = main.dozer
+	d.throttle = 0.0
+	d.steer = 0.0
+	d.global_transform = Transform3D(Basis.looking_at(facing), ground(x, z) + Vector3.UP * 2.0)
+	d.blade_setting = 1.5
+	d.flip_upright()
+	await ticks(60)
+	d.blade_setting = blade
+	await ticks(40)
+
+
+func _test_drive() -> void:
+	var d: Dozer = main.dozer
+	await park(0, 30, Vector3.FORWARD, 1.5)
+	var rest := d.global_position
+	await ticks(120)
+	check(d.global_position.distance_to(rest) < 0.15, "parked, drifted %.3f in 2 s" % d.global_position.distance_to(rest))
+	var before := volume(Vector3i(-20, -25, -40), Vector3i(40, 45, 80))
+	d.throttle = 1.0
+	var fastest := 0.0
+	var shake := 0.0
+	var airborne := 0
+	var gap := 0.0
+	var last := d.linear_velocity.y
+	for i in 300:
+		await physics_frame
+		fastest = maxf(fastest, d.forward_speed())
+		shake = maxf(shake, absf(d.linear_velocity.y - last))
+		last = d.linear_velocity.y
+		airborne += int(d.grounded < 3)
+		gap = maxf(gap, absf(d.global_position.y - ground(d.global_position.x, d.global_position.z).y))
+	check(fastest > 7.0 and fastest < 10.0, "top speed %.1f" % fastest)
+	check(d.global_position.z < rest.z - 30.0, "drove %.1f forward" % (rest.z - d.global_position.z))
+	check(shake < 1.5 and airborne < 20 and gap < 1.0, "smooth ride: jolt %.2f, ticks off the ground %d, height error %.2f" % [shake, airborne, gap])
+	var heading := d.forward()
+	d.throttle = 0.0
+	await ticks(60)
+	d.steer = 1.0
+	await ticks(60)
+	check(heading.cross(d.forward()).y < -0.4, "turned right on the spot by %.0f degrees" % rad_to_deg(heading.angle_to(d.forward())))
+	d.steer = 0.0
+	d.throttle = -1.0
+	await ticks(60)
+	check(d.forward_speed() < -4.0, "reverses at %.1f" % -d.forward_speed())
+	d.throttle = 0.0
+	check(absf(volume(Vector3i(-20, -25, -40), Vector3i(40, 45, 80)) - before) < 1.0 and main.clods.launched == 0, "raised blade leaves the ground alone")
+	d.global_position = Vector3(84, ground(84, 0).y + 1.0, 0)
+	d.global_basis = Basis.looking_at(Vector3.RIGHT)
+	d.throttle = 1.0
+	await ticks(240)
+	check(d.global_position.x < 92.0 and d.global_position.y > -20.0, "stopped at the arena edge, x %.1f" % d.global_position.x)
+	d.throttle = 0.0
+
+
+func _test_push() -> void:
+	var d: Dozer = main.dozer
+	var lo := Vector3i(-30, -25, -45)
+	var size := Vector3i(60, 50, 90)
+	var before := volume(lo, size)
+	await park(0, 25, Vector3.FORWARD, Dozer.LOWERED)
+	var start_z := d.global_position.z
+	var peak_load := 0.0
+	var worst := 0.0
+	var spent := 0.0
+	var waits := 0
+	var tilt := 0.0
+	var slowest := INF
+	d.throttle = 1.0
+	for i in 420:
+		var t := Time.get_ticks_usec()
+		await physics_frame
+		var ms: float = Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+		worst = maxf(worst, ms)
+		spent += ms
+		peak_load = maxf(peak_load, d.load_dirt)
+		waits += int(d.blocked)
+		tilt = maxf(tilt, rad_to_deg(d.global_basis.y.angle_to(Vector3.UP)))
+		if i > 60:
+			slowest = minf(slowest, d.forward_speed())
+	var end := d.global_position
+	print("INFO  physics avg %.2f ms, worst %.2f ms; ticks waiting for clods %d; live %d; tilt %.0f; slowest %.1f" % [spent / 420.0, worst, waits, main.clods.live.size(), tilt, slowest])
+	check(start_z - end.z > 20.0, "pushed %.1f units ahead" % (start_z - end.z))
+	check(peak_load > 5.0, "pile in front of the blade reached %.1f dirt" % peak_load)
+	d.throttle = -1.0
+	await ticks(150)
+	d.throttle = 0.0
+	await ticks(30)
+	var parked_at: float = d.cut_dirt
+	var t := await settle()
+	await ticks(180)
+	check(d.cut_dirt == parked_at, "parked with the blade down, digs nothing")
+	var ledger: float = d.cut_dirt
+	var depth := 0.0
+	for x in 7: for z in 25:
+		depth += (main.terrain.generator.height_at(x - 3, z - 8) - ground(x - 3, z - 8).y) / 175.0
+	check(depth > 0.5 and depth < 2.0, "trench %.2f deep on average after one pass" % depth)
+	check(absf(main.clods.dirt_returned + d.spoil - ledger) < 0.02 * ledger, "cut %.1f dirt, returned %.1f, %.2f still in the blade, settled in %.1fs" % [ledger, main.clods.dirt_returned, d.spoil, t])
+	var after := volume(lo, size)
+	print("INFO  terrain volume %.0f -> %.0f, of %.0f cut" % [before, after, ledger * Dozer.VOLUME_PER_DIRT])
+	check(absf(after - before) < 0.25 * ledger * Dozer.VOLUME_PER_DIRT, "real ground volume changed by %.0f%% of the dirt moved" % (100.0 * (after - before) / (ledger * Dozer.VOLUME_PER_DIRT)))
+	var ridge := -INF
+	for z in 24:
+		ridge = maxf(ridge, ground(0, end.z - 4.0 - z * 0.5).y - main.terrain.generator.height_at(0, end.z - 4.0 - z * 0.5))
+	check(ridge > 1.0, "left a pile %.1f above the old ground" % ridge)
+
+
+func _test_fill() -> void:
+	var d: Dozer = main.dozer
+	main.blast(ground(0, 0))
+	await settle()
+	var bowl := Vector3i(-7, -25, -7)
+	var size := Vector3i(14, 40, 14)
+	var before := volume(bowl, size)
+	var deep := ground(0, 0).y
+	for angle: float in [0.0, 1.2, 2.4, 3.6]:
+		var from := Vector3(sin(angle), 0, cos(angle)) * 32.0
+		await park(from.x, from.z, -from.normalized(), Dozer.LOWERED)
+		d.throttle = 1.0
+		for i in 420:
+			await physics_frame
+			if Vector2(d.global_position.x, d.global_position.z).length() < 13.0:
+				break
+		d.throttle = -1.0
+		await ticks(90)
+		d.throttle = 0.0
+		await settle()
+	var gained := volume(bowl, size) - before
+	check(gained > 60.0, "crater gained %.0f units of dirt from 4 pushes, centre rose %.1f" % [gained, ground(0, 0).y - deep])
+	# Climb out of what is left of the crater.
+	await park(0, 0, Vector3.FORWARD, Dozer.LEVEL)
+	d.throttle = 1.0
+	await ticks(420)
+	check(d.global_position.z < -12.0, "climbed out of the crater to %.1f" % d.global_position.z)
+	d.throttle = 0.0
+	await settle()
+
+
+func _test_tumble() -> void:
+	var d: Dozer = main.dozer
+	await park(0, 0, Vector3.FORWARD, 1.5)
+	var start := d.global_position
+	main.blast(ground(0, 6))
+	var peak := 0.0
+	for i in 120:
+		await physics_frame
+		peak = maxf(peak, d.global_position.y - start.y)
+	check(peak > 1.0 and peak < 40.0, "blast threw the dozer %.1f up" % peak)
+	await settle()
+	d.global_basis = Basis(Vector3.BACK, PI)
+	d.global_position.y += 6.0
+	await ticks(120)
+	d.flip_upright()
+	await ticks(120)
+	check(d.global_basis.y.y > 0.7 and d.grounded >= 4, "back on its tracks, %d contacts" % d.grounded)
+	var from := d.global_position
+	d.throttle = 1.0
+	await ticks(150)
+	d.throttle = 0.0
+	check(d.global_position.distance_to(from) > 5.0, "still drives after the blast: %.1f" % d.global_position.distance_to(from))
+	await settle()
+
+
+func _test_limit() -> void:
+	var pool: ClodPool = main.clods
+	var slider: HSlider = main.limit_panel.slider
+	slider.value = 2000
+	await ticks(100)
+	check(pool.capacity == 2000 and pool.available() == 2000, "slider raised the pool to %d" % pool.available())
+	main.blast(ground(0, 0))
+	await ticks(20)
+	slider.value = 100
+	await ticks(5)
+	check(pool.live.size() > 100, "clods in the air survive a lower limit (%d live)" % pool.live.size())
+	await settle()
+	check(pool.available() == 100 and pool._all.size() == 100, "pool shrank to %d" % pool._all.size())
+	slider.value = 600
+	await ticks(60)
+	main.blast(ground(20, 0))
+	await settle()
+	check(pool.available() == 600, "grew back to %d" % pool.available())
+	var radii: Array = pool._all.values().map(func(c): return c.radius)
+	check(radii.min() < 0.2 and radii.max() > 1.4, "sizes still range %.2f to %.2f" % [radii.min(), radii.max()])
+
+
+## Digging with almost no clods must slow down, not lose dirt.
+func _test_starved() -> void:
+	var d: Dozer = main.dozer
+	main.limit_panel.slider.value = 100
+	await park(0, 25, Vector3.FORWARD, Dozer.LOWERED)
+	d.throttle = 1.0
+	var waits := 0
+	var from := d.global_position
+	for i in 900:
+		await physics_frame
+		waits += int(d.blocked)
+	check(waits > 0 and d.global_position.distance_to(from) > 10.0, "waited %d of 900 ticks for clods, still moved %.1f" % [waits, d.global_position.distance_to(from)])
+	d.throttle = -1.0
+	await ticks(60)
+	d.throttle = 0.0
+	await settle()
+	check(d.spoil < 0.01 and absf(main.clods.dirt_returned - d.cut_dirt) < 0.02 * d.cut_dirt, "cut %.1f dirt, returned %.1f" % [d.cut_dirt, main.clods.dirt_returned])
+
+
+func press(key: Key, down: bool) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = key
+	event.keycode = key
+	event.pressed = down
+	Input.parse_input_event(event)
+
+
+func click(at: Vector2) -> void:
+	for down: bool in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.position = at
+		event.global_position = at
+		event.pressed = down
+		root.push_input(event)
+		await ticks(3)
+
+
+func _test_controls() -> void:
+	var d: Dozer = main.dozer
+	# Headless windows start tiny.
+	root.size = Vector2i(1280, 720)
+	await ticks(60)
+	var from := d.global_position
+	press(KEY_F, true)
+	press(KEY_F, false)
+	press(KEY_W, true)
+	press(KEY_Q, true)
+	await ticks(90)
+	check(main.driving and d.global_position.distance_to(from) > 4.0, "F and W drive the dozer %.1f units" % d.global_position.distance_to(from))
+	check(d.blade_setting == Dozer.LOWERED, "Q lowers the blade to %.1f" % d.blade_setting)
+	check(d.cut_dirt > 0.5, "the lowered blade digs")
+	var cam: Camera3D = main.camera
+	var gap := cam.global_position.distance_to(d.global_position)
+	check(gap > 4.0 and gap < 26.0 and not cam.is_position_behind(d.global_position) and not main.terrain.is_solid(cam.global_position), "camera follows %.1f units away" % gap)
+	press(KEY_W, false)
+	press(KEY_Q, false)
+	press(KEY_E, true)
+	await ticks(100)
+	press(KEY_E, false)
+	check(d.blade_setting == Dozer.RAISED, "E raises the blade to %.1f" % d.blade_setting)
+	press(KEY_F, true)
+	press(KEY_F, false)
+	press(KEY_W, true)
+	from = d.global_position
+	await ticks(60)
+	press(KEY_W, false)
+	check(not main.driving and d.global_position.distance_to(from) < 1.0, "after F, W moves the camera and not the dozer")
+	var panel: LimitPanel = main.limit_panel
+	var rect := panel.slider.get_global_rect()
+	check(root.get_visible_rect().encloses(panel.get_global_rect()), "limit panel is on screen at %s" % panel.get_global_rect())
+	check(not panel.get_global_rect().intersects(main._label.get_global_rect()), "help text %s clear of the panel" % main._label.get_global_rect())
+	await click(rect.position + rect.size * Vector2(0.9, 0.5))
+	check(main.clods.capacity > 2000 and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "clicking the slider set the limit to %d and kept the mouse free" % main.clods.capacity)
+	check(main._sticks.get_child_count() == 0, "the slider click placed no dynamite")
+	check(LimitPanel.starting_limit() == main.clods.capacity, "the chosen limit is kept for R")
+	await ticks(120)
+	await settle()

@@ -1,0 +1,418 @@
+class_name ClodPool
+extends Node3D
+## Flying chunks of dirt. Each one becomes terrain again once it stops moving.
+## Every pooled body has its own fixed size and shape, spread the way soil breaks up:
+## many crumbs, fewer lumps, a handful of slabs.
+
+enum Size { CRUMB, LUMP, SLAB }
+
+const LAYER := 2
+const CRUMB_LAYER := 8
+const MIN_RADIUS := 0.18
+const MAX_RADIUS := 1.6
+const LUMP_RADIUS := 0.4
+const SLAB_RADIUS := 0.9
+## Higher means more crumbs for each slab.
+const FRAGMENTATION := 1.6
+const STILL_SPEED := 0.6
+const STILL_TIME := 0.35
+## Terrain colliders rebuild a few frames after carving; ignore the old ones until then.
+const GRACE := 0.12
+## Waking bodies is slow, so a blast launches over a few ticks instead of dropping a frame.
+const LAUNCHES_PER_TICK := 80
+const MAX_AGE := 12.0
+## Still for this long without touching the ground: lying on the dozer. It merges into the ground below.
+const PERCHED_TIME := 1.5
+## A slab breaks when a hit changes its speed by more than this in one tick.
+const BREAK_SPEED := 9.0
+## Merges are applied in batches so neighbours share one terrain rebuild.
+const BATCH_INTERVAL := 0.1
+const BATCH_SIZE := 12
+## Crumbs are smaller than a voxel, so those landing in the same cell form one mound.
+const CELL := 2.0
+const CELL_VOLUME := 0.25
+const CELL_WAIT := 0.8
+## Raising the limit builds bodies over several ticks instead of freezing the game.
+const BUILDS_PER_TICK := 25
+## Loose dirt is about 60% solid, so a pile looks as big as the hole it came from.
+const PACKING := 1.6
+## Weight of a ball of soil with radius 1. Each clod weighs this times its real volume.
+const DENSITY := 2.0
+
+class Clod:
+	var index: int
+	var body: RigidBody3D
+	var mesh: MeshInstance3D
+	var radius: float
+	var size: Size
+	## Dirt carried, as radius cubed. Pieces of a broken slab share the slab's dirt.
+	var dirt: float
+	var age: float
+	var still: float
+	var queued: bool
+	var velocity: Vector3
+
+class Heap:
+	var clods: Array[Clod] = []
+	var dirt := 0.0
+	var age := 0.0
+
+var capacity := 0
+var terrain: DirtTerrain
+var live: Array[Clod] = []
+var launched := 0
+var merged := 0
+## Fell through the ground. Should stay 0.
+var lost := 0
+## Thrown over the edge of the arena.
+var flung_out := 0
+var split := 0
+var mounds := 0
+var dirt_launched := 0.0
+var dirt_returned := 0.0
+var _shapes: ClodShapes
+var _physics_material := PhysicsMaterial.new()
+## Every clod that exists, by index. Indices past the limit are deleted once idle.
+var _all := {}
+var _next_missing := 0
+var _free: Array[Array] = [[], [], []]
+var _queue: Array[Clod] = []
+## [clod, position, velocity] still to be launched.
+var _pending: Array[Array] = []
+var _heaps := {}
+var _batch_timer := 0.0
+var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+
+
+func setup(ground: DirtTerrain, material: Material, limit: int) -> void:
+	terrain = ground
+	capacity = limit
+	_shapes = ClodShapes.new(material)
+	_physics_material.friction = 0.95
+	_physics_material.bounce = 0.05
+	_build(limit)
+
+
+## Changes how many clods may exist. Clods in use past a lower limit finish landing first.
+func set_limit(limit: int) -> void:
+	capacity = limit
+	_next_missing = 0
+	for list in _free:
+		for i in range(list.size() - 1, -1, -1):
+			if list[i].index >= capacity:
+				_delete(list[i])
+				list.remove_at(i)
+
+
+## Creates up to `count` missing clods.
+func _build(count: int) -> void:
+	var built := 0
+	while _next_missing < capacity and built < count:
+		if not _all.has(_next_missing):
+			var clod := _make_clod(_next_missing)
+			_all[clod.index] = clod
+			add_child(clod.body)
+			_park(clod)
+			_free[clod.size].append(clod)
+			built += 1
+		_next_missing += 1
+	if built > 0:
+		for list in _free:
+			list.shuffle()
+
+
+func _delete(clod: Clod) -> void:
+	_all.erase(clod.index)
+	clod.body.queue_free()
+
+
+## Radius below which a fraction u of all clods fall (power law).
+static func _radius_at(u: float) -> float:
+	var tail := pow(MIN_RADIUS / MAX_RADIUS, FRAGMENTATION)
+	return MIN_RADIUS * pow(1.0 - u * (1.0 - tail), -1.0 / FRAGMENTATION)
+
+
+func _make_clod(index: int) -> Clod:
+	# Golden ratio steps spread the sizes evenly, whatever the limit is.
+	var radius := _radius_at(fposmod((index + 0.5) * 0.618034, 1.0))
+	var shape := index % ClodShapes.COUNT
+	var clod := Clod.new()
+	clod.index = index
+	clod.radius = radius
+	clod.size = Size.CRUMB if radius < LUMP_RADIUS else (Size.LUMP if radius < SLAB_RADIUS else Size.SLAB)
+	clod.mesh = MeshInstance3D.new()
+	clod.mesh.mesh = _shapes.meshes[clod.size][shape]
+	clod.mesh.scale = Vector3.ONE * radius
+	clod.mesh.set_instance_shader_parameter("tint", randf_range(0.75, 1.2))
+	var hull := ConvexPolygonShape3D.new()
+	var points: PackedVector3Array = _shapes.hulls[0 if clod.size == Size.CRUMB else 1][shape]
+	hull.points = points * Transform3D(Basis.from_scale(Vector3.ONE * radius), Vector3.ZERO)
+	hull.margin = minf(0.04, radius * 0.1)
+	var collider := CollisionShape3D.new()
+	collider.shape = hull
+	clod.body = RigidBody3D.new()
+	clod.body.physics_material_override = _physics_material
+	clod.body.mass = DENSITY * pow(radius, 3.0) * _shapes.volumes[clod.size][shape]
+	clod.body.angular_damp = 3.0
+	# Air slows small pieces much more than big ones.
+	clod.body.linear_damp = clampf(0.09 / radius, 0.05, 0.5)
+	# A sleeping clod would hang in the air when the one under it merges.
+	clod.body.can_sleep = false
+	clod.body.add_child(collider)
+	clod.body.add_child(clod.mesh)
+	return clod
+
+
+func queue_size() -> int:
+	return _queue.size()
+
+
+func available() -> int:
+	return _free[0].size() + _free[1].size() + _free[2].size()
+
+
+## True once every clod has turned back into terrain.
+func is_settled() -> bool:
+	return _pending.is_empty() and live.is_empty() and _heaps.is_empty()
+
+
+## Takes up to `count` idle clods in natural proportions, biggest first.
+func take(count: int) -> Array[Clod]:
+	var share := float(count) / maxi(1, available())
+	var taken: Array[Clod] = []
+	for size: int in [Size.SLAB, Size.LUMP, Size.CRUMB]:
+		for i in mini(ceili(_free[size].size() * share), count - taken.size()):
+			taken.append(_free[size].pop_back())
+	return taken
+
+
+func give_back(clod: Clod) -> void:
+	if clod.index >= capacity:
+		_delete(clod)
+	else:
+		_free[clod.size].append(clod)
+
+
+func launch_soon(clod: Clod, pos: Vector3, velocity: Vector3) -> void:
+	_pending.append([clod, pos, velocity])
+
+
+func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
+	clod.dirt = dirt if dirt > 0.0 else pow(clod.radius, 3.0)
+	if dirt <= 0.0:
+		dirt_launched += clod.dirt
+	clod.age = 0.0
+	clod.still = 0.0
+	clod.queued = false
+	clod.velocity = velocity
+	clod.mesh.scale = Vector3.ONE * clod.radius
+	clod.body.global_transform = Transform3D(Basis.from_euler(Vector3(randf(), randf(), randf()) * TAU), pos)
+	clod.body.collision_layer = CRUMB_LAYER if clod.size == Size.CRUMB else LAYER
+	clod.body.collision_mask = 0
+	clod.body.freeze = false
+	clod.body.linear_velocity = velocity
+	clod.body.angular_velocity = Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)) * minf(3.5 / clod.radius, 12.0)
+	clod.body.show()
+	clod.body.reset_physics_interpolation()
+	live.append(clod)
+	launched += 1
+
+
+## Turns up to `dirt` (radius cubed) into one loose clod. Returns the dirt used, 0 if none is free.
+func spill(dirt: float, pos: Vector3, velocity: Vector3) -> float:
+	var roll := randf()
+	var first := Size.LUMP if roll < 0.7 else (Size.CRUMB if roll < 0.9 else Size.SLAB)
+	for size: int in [first, Size.LUMP, Size.CRUMB, Size.SLAB]:
+		if _free[size].is_empty():
+			continue
+		var clod: Clod = _free[size].back()
+		var full := pow(clod.radius, 3.0) / PACKING
+		# Leftovers too small for a big clod go into a crumb.
+		if dirt < full and size != Size.CRUMB and not _free[Size.CRUMB].is_empty():
+			continue
+		_free[size].pop_back()
+		var used := minf(full, dirt)
+		dirt_launched += used
+		launch(clod, pos + Vector3.UP * clod.radius, velocity, used)
+		return used
+	return 0.0
+
+
+## Dirt inside a box, given in the space of `frame`. Pushed dirt is kept from merging.
+func carried(frame: Transform3D, box: AABB, pushing: bool) -> float:
+	var inverse := frame.affine_inverse()
+	var total := 0.0
+	for clod in live:
+		if not clod.queued and box.has_point(inverse * clod.body.global_position):
+			total += clod.dirt
+			if pushing:
+				clod.still = 0.0
+				clod.age = minf(clod.age, 3.0)
+	return total
+
+
+## Pushes clods that are already in the air or not yet merged.
+func shove(center: Vector3, radius: float, speed: float) -> void:
+	for clod in live:
+		var offset := clod.body.global_position - center
+		if offset.length() < radius and not clod.queued:
+			clod.velocity = clod.body.linear_velocity + (offset.normalized() + Vector3.UP * 0.5) * speed * (1.0 - offset.length() / radius)
+			clod.body.linear_velocity = clod.velocity
+			clod.still = 0.0
+
+
+func _physics_process(delta: float) -> void:
+	_build(BUILDS_PER_TICK)
+	for i in mini(maxi(LAUNCHES_PER_TICK, _pending.size() / 6), _pending.size()):
+		var next: Array = _pending.pop_back()
+		launch(next[0], next[1], next[2])
+	for i in range(live.size() - 1, -1, -1):
+		var clod := live[i]
+		if clod.queued:
+			continue
+		var body := clod.body
+		var was_loose := clod.age < GRACE
+		clod.age += delta
+		if clod.age < GRACE:
+			continue
+		if was_loose:
+			# Crumbs hit the ground and big pieces, not each other.
+			body.collision_mask = LAYER | DirtTerrain.LAYER
+		var pos := body.global_position
+		if not terrain.contains(pos, 3.0):
+			# Left the arena. Flying high is fine, anything else is gone.
+			if pos.y < DirtTerrain.BOTTOM + 3.0 or not terrain.contains(Vector3(pos.x, 0, pos.z), 3.0):
+				if pos.y < DirtTerrain.BOTTOM + 3.0:
+					lost += 1
+					print("clod lost at ", pos, " radius ", clod.radius, " age ", clod.age, " speed ", body.linear_velocity)
+				else:
+					flung_out += 1
+				live.remove_at(i)
+				_release(clod)
+			continue
+		var velocity := body.linear_velocity
+		if clod.size == Size.SLAB and not was_loose:
+			var jolt := (velocity - clod.velocity + Vector3.DOWN * _gravity * -delta).length()
+			if jolt > BREAK_SPEED and _break(clod, velocity):
+				live.remove_at(i)
+				continue
+		clod.velocity = velocity
+		# Slow rollers count as still after a while, so nothing creeps downhill for ages.
+		var limit := STILL_SPEED * maxf(1.0, clod.age - 3.0)
+		clod.still = clod.still + delta if velocity.length() < limit else 0.0
+		var buried := clod.age > GRACE * 2.0 and terrain.is_solid(pos)
+		if buried or clod.age > MAX_AGE or clod.still > PERCHED_TIME or (clod.still > STILL_TIME and _touches_ground(clod)):
+			clod.queued = true
+			if buried or clod.size == Size.CRUMB:
+				_disable(clod)
+			if clod.size == Size.CRUMB:
+				live.remove_at(i)
+				_add_to_heap(clod, pos)
+			else:
+				_queue.append(clod)
+	for heap: Heap in _heaps.values():
+		heap.age += delta
+	_batch_timer += delta
+	if _batch_timer >= BATCH_INTERVAL:
+		_batch_timer = 0.0
+		_merge_batch()
+
+
+## Clods resting on other clods wait, so no dirt is left hanging in the air.
+func _touches_ground(clod: Clod) -> bool:
+	return terrain.touches(clod.body.global_position, clod.radius + 0.3)
+
+
+## Splits a slab into smaller pieces that carry its dirt. False when the pool has none spare.
+func _break(clod: Clod, velocity: Vector3) -> bool:
+	var pieces: Array[Clod] = []
+	var weight := 0.0
+	for size: int in [Size.LUMP, Size.LUMP, Size.LUMP, Size.CRUMB, Size.CRUMB, Size.CRUMB, Size.CRUMB]:
+		if not _free[size].is_empty():
+			var piece: Clod = _free[size].pop_back()
+			pieces.append(piece)
+			weight += pow(piece.radius, 3.0)
+	if pieces.size() < 3:
+		for piece in pieces:
+			give_back(piece)
+		return false
+	var pos := clod.body.global_position
+	for piece in pieces:
+		var side := Vector3(randfn(0, 1), absf(randfn(0, 1)), randfn(0, 1)).normalized()
+		launch(piece, pos + side * clod.radius * 0.5, velocity + side * randf_range(2.0, 6.0),
+			clod.dirt * pow(piece.radius, 3.0) / weight)
+	split += 1
+	_release(clod)
+	return true
+
+
+func _add_to_heap(clod: Clod, pos: Vector3) -> void:
+	var cell := Vector3i((pos / CELL).floor())
+	if not _heaps.has(cell):
+		_heaps[cell] = Heap.new()
+	var heap: Heap = _heaps[cell]
+	heap.clods.append(clod)
+	heap.dirt += clod.dirt
+
+
+func _merge_batch() -> void:
+	var budget := BATCH_SIZE
+	while budget > 0 and not _queue.is_empty():
+		var clod: Clod = _queue.pop_front()
+		live.erase(clod)
+		_disable(clod)
+		_deposit(clod.body.global_position, clod.dirt)
+		_sink(clod)
+		budget -= 1
+	for cell: Vector3i in _heaps.keys():
+		if budget <= 0:
+			break
+		var heap: Heap = _heaps[cell]
+		if heap.dirt < CELL_VOLUME and heap.age < CELL_WAIT:
+			continue
+		var center := Vector3.ZERO
+		for clod in heap.clods:
+			center += clod.body.global_position * clod.dirt / heap.dirt
+			_sink(clod)
+		_deposit(center, heap.dirt)
+		_heaps.erase(cell)
+		budget -= 1
+
+
+func _deposit(pos: Vector3, dirt: float) -> void:
+	var radius := pow(dirt, 1.0 / 3.0)
+	var surface := terrain.surface_above(pos)
+	if surface != pos:
+		terrain.deposit(surface, Vector3.UP, radius)
+	else:
+		var hit := terrain.raycast_down(pos + Vector3.UP * 0.2, 100.0)
+		if hit.is_empty():
+			return
+		terrain.deposit(hit.position, hit.normal, radius)
+	mounds += 1
+	dirt_returned += dirt
+
+
+## Shrinks a merged clod into the new ground, hiding the few frames the terrain needs to rebuild.
+func _sink(clod: Clod) -> void:
+	merged += 1
+	var tween := create_tween()
+	tween.tween_interval(0.1)
+	tween.tween_property(clod.mesh, "scale", Vector3.ONE * clod.radius * 0.05, 0.25)
+	tween.tween_callback(_release.bind(clod))
+
+
+func _release(clod: Clod) -> void:
+	_park(clod)
+	give_back(clod)
+
+
+func _park(clod: Clod) -> void:
+	_disable(clod)
+	clod.body.hide()
+
+
+func _disable(clod: Clod) -> void:
+	clod.body.freeze = true
+	clod.body.collision_layer = 0
+	clod.body.collision_mask = 0

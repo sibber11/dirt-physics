@@ -1,0 +1,12 @@
+#!/bin/sh
+# Usage: tests/run_all.sh /path/to/godot   (runs every scenario at once)
+cd "$(dirname "$0")/.." || exit 1
+godot=$1; out=$(mktemp -d); pids=""
+runs="single-1 repeat-1 repeat-2 repeat-4 repeat-7 repeat-8 chain-1 stress-1 drive-1 push-1 push-2 fill-1 fill-3 tumble-1 tumble-2 limit-1 starved-1 controls-1"
+for s in $runs; do
+	"$godot" --headless --path . -s tests/behaviour.gd -- ${s%-*} ${s#*-} >"$out/$s" 2>&1 & pids="$pids $!"
+done
+fail=0
+for p in $pids; do wait "$p" || fail=1; done
+for s in $runs; do echo "== $s"; grep -vE '^$|^Godot Engine' "$out/$s"; done
+exit $fail
