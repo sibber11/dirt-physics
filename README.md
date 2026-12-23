@@ -19,7 +19,7 @@ Tests, headless: `game/tests/run_all.sh /full/path/to/godot`
 
 Frame times, opens a window for about 35 s: `<godot> --path game -s tests/bench.gd`
 
-Clod limits: `[dirt]` in `game/project.godot`. Mac 1200, Linux 500 (Linux is untested).
+Clod limits: `[dirt]` in `game/project.godot`. Mac 1500, Linux 500 (Linux is untested).
 Measure a machine, headless: `<godot> --headless --path game -s tests/ramp.gd -- 2000`
 Cost of one blast, headless: `<godot> --headless --path game -s tests/blast_cost.gd`
 
@@ -27,9 +27,13 @@ On foot: WASD walks, Shift runs, Space jumps, and walking into a wall of dirt cl
 hurt. B detonates the dynamite. V switches to a free camera and back. The body is in `player.gd`, its looks in `player_model.gd`.
 
 Dozer: F gets in when you stand next to a vehicle, and out again. WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
-level spreads, raised only pushes. The blade turns terrain into clods, so it needs free clods to dig.
+level spreads, raised only pushes, but still breaks a bank it is driven into. The blade turns terrain into clods, so it needs free clods to dig.
 Gears are 1 (slow, strong), 2 and 3 (fast, weak). Too much dirt for the gear stalls the engine; G restarts it.
 Slabs and lumps crumble while they are pushed.
+
+Breaking ground: anything heavy that hits the ground hard enough breaks it into loose clods: vehicles ramming a
+bank or landing, falling trees, big chunks from a blast. Rolling, skidding and lying still break nothing.
+`earth_breaker.gd` decides from the impact energy; `STRENGTH` sets how tough the ground is.
 
 Dump truck: WASD drives and steers like a car. Clods that fall into the
 bed stay there: push dirt off a ledge with the dozer, or blast next to it. On flat ground, back up to a

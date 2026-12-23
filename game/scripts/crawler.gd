@@ -55,7 +55,19 @@ func _place_tool(frame: Transform3D, delta: float) -> void:
 
 ## Whether the tool has moved far enough since the last cut for another one.
 func _cut_due(spot: Vector3) -> bool:
+	# A cut reaches up from the tool, which is down into the ground when the vehicle is overturned.
+	if global_basis.y.y < 0.5:
+		return false
 	return _last_cut == Vector3.INF or spot.distance_to(_last_cut) > CUT_STEP
+
+
+## Whether the tool is being pushed into ground, `width` wide and in front of its frame at `z`.
+func _tool_in_ground(frame: Transform3D, width: float, z: float) -> bool:
+	for y: float in [0.5, 1.6]:
+		for x: float in [-0.4, 0.0, 0.4]:
+			if _terrain.is_solid(frame * Vector3(x * width, y, z)):
+				return true
+	return false
 
 
 func _roll(tracks: Tracks, delta: float) -> void:

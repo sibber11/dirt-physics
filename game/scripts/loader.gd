@@ -99,10 +99,16 @@ func _move_bucket(delta: float) -> void:
 
 
 func _dig(frame: Transform3D) -> void:
-	if bucket_setting >= CUTTING or forward_speed() < 0.3 or room() <= 0.05 or not _cut_due(frame.origin):
+	if forward_speed() < 0.3 or not _cut_due(frame.origin):
 		return
-	_last_cut = frame.origin
-	_take_ground(frame * Transform3D(Basis.IDENTITY, CUT), CUT_HALF)
+	var box := frame * Transform3D(Basis.IDENTITY, CUT)
+	if bucket_setting < CUTTING and room() > 0.05:
+		_last_cut = frame.origin
+		_take_ground(box, CUT_HALF)
+	elif _clods.can_loosen() and _tool_in_ground(frame, LoaderModel.WIDTH, -LoaderModel.DEPTH):
+		# Raised or full, the bucket knocks the ground loose instead of picking it up.
+		_last_cut = frame.origin
+		_clods.loosen(_cut(box, CUT_HALF), box, CUT_HALF, linear_velocity)
 
 
 ## Lets up to `dirt` fall off the lip as one clod.

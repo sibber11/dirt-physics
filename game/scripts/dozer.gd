@@ -15,8 +15,13 @@ const LIFT_SPEED := 2.5
 ## Dirt cut but not yet turned into clods. Past this the blade stops until clods are free.
 const MAX_SPOIL := 6.0
 const SPILLS_PER_TICK := 8
-## Less than this waits in the blade while moving, so it becomes lumps and not a dribble of crumbs.
-const SHAVINGS := 0.4
+## Front of the blade. Cut dirt breaks up between here and BREAK_DEPTH further ahead.
+const BLADE_FACE := -0.15
+const BREAK_DEPTH := 0.5
+## Speed at which the cut follows the blade's movement instead of just falling out.
+const CUTTING_SPEED := 0.7
+## The curved blade lifts dirt: a fixed speed, plus a share of the dozer's.
+const CURL := Vector2(1.5, 0.35)
 
 ## Blade height the driver asked for, relative to the bottom of the tracks.
 var blade_setting := 1.5
@@ -24,6 +29,9 @@ var blade_height := 1.5
 var cut_dirt := 0.0
 var spoil := 0.0
 var blocked := false
+## Dirt from the last cut, and how much of it should have come loose by now.
+var _last_spoil := 0.0
+var _due := 0.0
 
 var _model := DozerModel.new()
 
@@ -61,10 +69,10 @@ func _blade_text() -> String:
 
 func _work(delta: float) -> void:
 	_move_blade(delta)
-	_dig()
+	_dig(delta)
 	if _tick % 4 == 0:
 		var box := AABB(Vector3(-BLADE_WIDTH / 2.0 - 0.3, -1.0, -5.5), Vector3(BLADE_WIDTH + 0.6, 5.5, 5.7))
-		load_dirt = _clods.carried(_blade_frame(), box, linear_velocity.length(), delta * 4.0)
+		load_dirt = _clods.carried(_blade_frame(), box, maxf(0.0, forward_speed()), delta * 4.0)
 
 
 func _blade_frame() -> Transform3D:
@@ -85,28 +93,48 @@ func _work_spot() -> Vector3:
 	return _blade_frame().origin
 
 
-func _dig() -> void:
+func _dig(delta: float) -> void:
 	var frame := _blade_frame()
 	# Parked or braking, the blade leaves the ground alone, even when the dozer rocks or dirt shifts it.
 	var working := forward_speed() > 0.5 or steer != 0.0 or lift < 0.0
-	if working and blade_setting < CUTTING and forward_speed() > -0.3 and _cut_due(frame.origin):
+	if working and forward_speed() > -0.3 and _cut_due(frame.origin) \
+			and (blade_setting < CUTTING or _tool_in_ground(frame, BLADE_WIDTH, -0.6)):
 		blocked = spoil > MAX_SPOIL
 		if not blocked:
 			_last_cut = frame.origin
 			var dirt := _cut(frame * Transform3D(Basis.IDENTITY, Vector3(0, 2.2, 0.1)), Vector3(BLADE_WIDTH / 2.0, 2.2, 0.9))
 			spoil += dirt
 			cut_dirt += dirt
+			_last_spoil = spoil
 	elif blocked and spoil <= MAX_SPOIL:
 		blocked = false
+	_break_up(frame, delta)
+
+
+## Lets the cut ground come loose along the blade's edge, as fast as the blade moves through it.
+func _break_up(frame: Transform3D, delta: float) -> void:
+	var speed := forward_speed()
+	if speed > CUTTING_SPEED:
+		_due = minf(spoil, _due + _last_spoil * speed * delta / CUT_STEP)
+	elif throttle >= 0.0 and speed > -0.3:
+		_due = spoil
+	else:
+		# Backing off: the rest stays in the blade until the next push.
+		_due = 0.0
 	for i in SPILLS_PER_TICK:
-		if spoil < (SHAVINGS if linear_velocity.length() > 0.7 else 0.0001):
+		if _due <= 0.0001:
 			break
-		var spot := frame * Vector3(randf_range(-3.2, 3.2), 0.3, randf_range(-2.6, -1.0))
-		spot = _terrain.surface_above(spot) + Vector3.UP * randf_range(0.0, 1.4)
-		var used := _clods.spill(spoil, spot, linear_velocity + Vector3.UP * 1.5)
+		var x := randf_range(-0.44, 0.44) * BLADE_WIDTH
+		# Anywhere in the cut face, from the blade's edge up to the old surface just ahead.
+		var ahead := frame * Vector3(x, 0.1, BLADE_FACE - BREAK_DEPTH * 2.5)
+		var height := _terrain.surface_above(ahead).y - ahead.y
+		var spot := frame * Vector3(x, 0.1 + height * randf(), BLADE_FACE - randf() * BREAK_DEPTH)
+		var lift_speed := (CURL.x + CURL.y * maxf(0.0, speed)) * randf_range(0.6, 1.3)
+		var used := _clods.crumble_out(spoil, spot, linear_velocity + Vector3.UP * lift_speed, forward() + global_basis.y * 0.6)
 		if used <= 0.0:
 			break
 		spoil -= used
+		_due -= used
 
 
 func _process(delta: float) -> void:

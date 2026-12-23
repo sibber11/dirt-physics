@@ -7,6 +7,8 @@ const LAYER := 32
 const GRIP := 1.1
 const RESPONSE := 12.0
 const REACH := 0.35
+## Share of the speed the driver asks for that presses against a bank.
+const SHOVE := 0.6
 ## Slowdown per unit of water over the tracks. It levels off, so deep water never stops a vehicle.
 const WADING_DRAG := 0.67
 ## Dirt here is radius cubed, as in ClodPool, so a sphere's volume is this many times larger.
@@ -73,6 +75,11 @@ func _target_speed() -> float:
 ## Turning speed the driver asks for.
 func _target_spin() -> float:
 	return 0.0
+
+
+## Extra speed that counts when the vehicle leans on the ground, so it also breaks a bank it is stuck against.
+func shove_velocity() -> Vector3:
+	return forward() * _target_speed() * SHOVE
 
 
 ## What the machine does each tick after driving.

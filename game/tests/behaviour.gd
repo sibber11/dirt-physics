@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -290,6 +290,136 @@ func _test_push() -> void:
 		var at := Vector2(end.x + x, end.z - 4.0 - z * 0.5)
 		ridge = maxf(ridge, ground(at.x, at.y).y - main.terrain.generator.height_at(at.x, at.y))
 	check(ridge > 1.0, "left a pile %.1f above the old ground" % ridge)
+
+
+## Clods that appeared since `launched` was `before`. New ones are at the end of the list.
+func fresh(before: int) -> Array:
+	return main.clods.live.slice(-mini(main.clods.launched - before, main.clods.live.size())) if main.clods.launched > before else []
+
+
+## A steep bank across the way of a vehicle.
+func build_bank(v: Vehicle, distance: float) -> void:
+	var at := Vector3i((v.global_position + v.forward() * distance).round())
+	main.terrain.tool.mode = VoxelTool.MODE_ADD
+	main.terrain.tool.do_box(at - Vector3i(9, 6, 5), at + Vector3i(9, 9, 5))
+	await ticks(60)
+
+
+func _test_cut() -> void:
+	await ticks(60)
+	var d: Dozer = main.dozer
+	d.blade_setting = Dozer.LOWERED
+	d.engine.shift(1)
+	d.throttle = 1.0
+	var sizes: Array[float] = []
+	var high := 0
+	var inside := 0
+	var burst := 0
+	var most := 0
+	var holes := 0
+	for i in 500:
+		var before: int = main.clods.launched
+		var split_before: int = main.clods.split
+		await physics_frame
+		most = maxi(most, main.clods.live.size())
+		if main.clods.split > split_before or main.breaker.broken > holes:
+			holes = main.breaker.broken
+			continue
+		var made := fresh(before)
+		burst = maxi(burst, made.size())
+		for clod: ClodPool.Clod in made:
+			var pos := clod.body.global_position
+			sizes.append(clod.radius)
+			var local: Vector3 = d._blade_frame().affine_inverse() * pos
+			# The ground just ahead is not cut yet, so it shows how high the ground was.
+			var old_top: Vector3 = main.terrain.surface_above(d._blade_frame() * Vector3(local.x, 0.1, minf(local.z, -1.0) - 0.6))
+			high += int(pos.y > old_top.y + clod.radius + 0.5)
+			inside += int(local.z > Dozer.BLADE_FACE + 0.1 and local.z < 0.6)
+	sizes.sort()
+	print("INFO  %d clods, radius median %.2f, largest %.2f, at most %d per tick, %d live, waiting %s" % [sizes.size(), sizes[sizes.size() / 2], sizes[-1], burst, most, d.blocked])
+	check(sizes.size() > 200, "the blade broke the ground into %d clods" % sizes.size())
+	check(sizes[-1] <= ClodPool.EARTH_RADIUS, "no clod from the blade is bigger than %.2f" % sizes[-1])
+	check(sizes[-1] > 0.6 and sizes[0] < 0.25, "sizes vary from %.2f to %.2f" % [sizes[0], sizes[-1]])
+	check(high < sizes.size() * 0.05, "%d of %d clods started above the old ground" % [high, sizes.size()])
+	check(inside == 0, "%d clods started inside the blade" % inside)
+	print("INFO  the hull broke %d holes while digging" % holes)
+	d.throttle = -1.0
+	while d.forward_speed() > 0.0:
+		await physics_frame
+	var appeared := 0
+	for i in 150:
+		var before: int = main.clods.launched
+		await physics_frame
+		# The hull may break ground it backs into, but nothing may appear around the blade.
+		for clod: ClodPool.Clod in fresh(before):
+			appeared += int((d._blade_frame().affine_inverse() * clod.body.global_position).length() < 5.0)
+	check(d.forward_speed() < -1.0, "backed off at %.1f" % d.forward_speed())
+	check(appeared == 0, "%d clods appeared around the blade while backing off" % appeared)
+	d.release()
+	await settle()
+
+
+func _test_ram() -> void:
+	await ticks(90)
+	var t: DumpTruck = main.truck
+	check(main.breaker.broken == 0, "parked vehicles break nothing")
+	var loader: Loader = main.loader
+	loader.bucket_setting = Loader.RAISED
+	await build_bank(t, 22.0)
+	await build_bank(loader, 22.0)
+	for v: Vehicle in [t, loader]:
+		var before: int = main.breaker.broken
+		var clods: int = main.clods.launched
+		v.throttle = 1.0
+		await ticks(480)
+		v.release()
+		print("INFO  %s broke %d holes, %d clods" % [v.get_script().get_global_name(), main.breaker.broken - before, main.clods.launched - clods])
+		check(main.clods.launched > clods + 5, "driving into a bank breaks it")
+		await ticks(60)
+	await settle()
+	var after: int = main.breaker.broken
+	await ticks(180)
+	check(main.breaker.broken == after, "nothing breaks once the vehicles stand still")
+
+
+func _test_raised() -> void:
+	await ticks(60)
+	var d: Dozer = main.dozer
+	d.blade_setting = Dozer.RAISED
+	await build_bank(d, 18.0)
+	d.throttle = 1.0
+	await ticks(360)
+	d.release()
+	check(d.cut_dirt > 2.0, "a raised blade broke %.1f dirt out of a bank" % d.cut_dirt)
+	await settle()
+
+
+func _test_landing() -> void:
+	await ticks(60)
+	var before: int = main.breaker.broken
+	main.loader.global_position.y += 9.0
+	await ticks(120)
+	check(main.breaker.broken > before, "a hard landing broke %d holes" % (main.breaker.broken - before))
+	before = main.breaker.broken
+	main.loader.global_position.y += 3.0
+	main.loader.global_basis = main.loader.global_basis.rotated(main.loader.global_basis.z, 1.6)
+	await ticks(240)
+	before = main.breaker.broken
+	await ticks(240)
+	check(main.breaker.broken == before, "a vehicle lying on its side stops digging")
+	before = main.breaker.broken
+	for i in 5:
+		main.trees._topple(0, Vector3.RIGHT, Vector3.ZERO, 0.8)
+	await ticks(240)
+	check(main.breaker.broken > before, "5 falling trees broke %d holes" % (main.breaker.broken - before))
+	before = main.breaker.broken
+	# Only a few slabs of each blast land hard.
+	for x: float in [-20.0, 0.0, 20.0]:
+		main.blast(ground(x, 0))
+		await ticks(60)
+	await settle()
+	print("INFO  chunks of three blasts broke %d holes" % (main.breaker.broken - before))
+	check(main.breaker.broken > before and main.breaker.broken - before < 60, "big blast chunks break the ground without a chain reaction")
 
 
 func _test_fill() -> void:
@@ -653,6 +783,8 @@ func _test_water() -> void:
 		var deep := d.wading
 		t = await drive_until(func(): return d.wading == 0.0 and d.global_position.z > WorldMap.river_z(30) + 9.0, 15.0)
 		check(deep > 2.5 and t < INF, "gear %d climbed out of %.1f deep water in %.1f s" % [gear, deep, t])
+	d.release()
+	await settle()
 
 
 func _test_shrubs() -> void:
@@ -734,6 +866,8 @@ func _test_truck() -> void:
 	await place(t, WorldMap.RAMP_X.x - 6.0, -76.5, Vector3.RIGHT)
 	time = await drive_until(func(): return t.global_position.x > WorldMap.RAMP_X.y + 6.0, 25.0, t)
 	check(time < INF, "climbed the ramp in %.1f s" % time)
+	check(main.clods.launched == 0, "driving moves no dirt")
+	# This bank is steep, so the nose may break it.
 	await place(t, 30, WorldMap.river_z(30), Vector3.BACK)
 	time = await drive_until(func(): return t.wading == 0.0 and t.global_position.z > WorldMap.river_z(30) + 9.0, 15.0, t)
 	check(time < INF, "climbed out of deep water in %.1f s" % time)
@@ -744,7 +878,8 @@ func _test_truck() -> void:
 	var trees: int = main.trees.standing()
 	await drive_until(func(): return main.trees.standing() < trees, 5.0, t)
 	check(main.trees.standing() < trees, "rams a tree")
-	check(main.clods.launched == 0, "driving moves no dirt")
+	t.release()
+	await settle()
 
 
 func _test_haul() -> void:

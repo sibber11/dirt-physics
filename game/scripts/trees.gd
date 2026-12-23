@@ -4,6 +4,9 @@ extends Node3D
 ## dozer and digging under it turn it into a loose log, which sinks away after a while.
 ## This node must stay at the origin.
 
+## A tree became a falling log.
+signal felled(trunk: RigidBody3D)
+
 ## Solid trunks. Apart from the ground's layer, so rays at the ground pass through trees.
 const LAYER := 16
 const COUNT := 80
@@ -220,6 +223,7 @@ func _topple(index: int, away: Vector3, velocity: Vector3, spin: float) -> void:
 	body.linear_velocity = velocity + body.angular_velocity.cross(body.center_of_mass)
 	add_child(body)
 	_logs.append(entry)
+	felled.emit(body)
 
 
 ## Lets a log shrink into the ground.

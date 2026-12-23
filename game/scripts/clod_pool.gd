@@ -4,6 +4,9 @@ extends Node3D
 ## Every pooled body has its own fixed size and shape, spread the way soil breaks up:
 ## many crumbs, fewer lumps, a handful of slabs.
 
+## A slab hit the ground. `normal` points out of the ground.
+signal struck(pos: Vector3, normal: Vector3, energy: float, velocity: Vector3)
+
 enum Size { CRUMB, LUMP, SLAB }
 
 const LAYER := 2
@@ -46,6 +49,13 @@ const BUILDS_PER_TICK := 25
 const PACKING := 1.6
 ## Weight of a ball of soil with radius 1. Each clod weighs this times its real volume.
 const DENSITY := 2.0
+## Biggest clod that ground breaks into when it is cut or hit. Only blasts tear out slabs.
+const EARTH_RADIUS := 0.8
+## Share of crumbs in broken ground, by number.
+const EARTH_CRUMBS := 0.6
+const LOOSE_PER_TICK := 8
+## Broken dirt still waiting to become clods. Past this no more ground breaks.
+const MAX_LOOSE := 6.0
 
 class Clod:
 	var index: int
@@ -62,6 +72,13 @@ class Clod:
 	## Grinding in front of the blade. The clod crumbles when wear passes strength.
 	var wear: float
 	var strength: float
+
+## Dirt broken out of a box of ground, on its way to becoming clods.
+class Loose:
+	var dirt: float
+	var frame: Transform3D
+	var half: Vector3
+	var velocity: Vector3
 
 class Heap:
 	var clods: Array[Clod] = []
@@ -89,6 +106,8 @@ var dirt_flung_out := 0.0
 var collected := 0
 var dirt_collected := 0.0
 var _shapes: ClodShapes
+var _loose: Array[Loose] = []
+var _loose_dirt := 0.0
 var _physics_material := PhysicsMaterial.new()
 ## Every clod that exists, by index. Indices past the limit are deleted once idle.
 var _all := {}
@@ -192,7 +211,7 @@ func available() -> int:
 
 ## True once every clod has turned back into terrain.
 func is_settled() -> bool:
-	return _pending.is_empty() and live.is_empty() and _heaps.is_empty()
+	return _loose.is_empty() and _pending.is_empty() and live.is_empty() and _heaps.is_empty()
 
 
 ## Takes up to `count` idle clods in natural proportions, biggest first.
@@ -259,6 +278,70 @@ func spill(dirt: float, pos: Vector3, velocity: Vector3) -> float:
 	return 0.0
 
 
+## Like spill, for ground that breaks: a random, smaller size, starting right at `pos`. With `away`
+## the clod touches `pos` from that side instead of being centered on it.
+func crumble_out(dirt: float, pos: Vector3, velocity: Vector3, away := Vector3.ZERO) -> float:
+	var first := Size.CRUMB if randf() < EARTH_CRUMBS else Size.LUMP
+	var clod: Clod = null
+	for size: int in [first, Size.LUMP, Size.CRUMB]:
+		clod = _take_random(size, EARTH_RADIUS, dirt)
+		if clod != null:
+			break
+	if clod == null:
+		return 0.0
+	var used := minf(pow(clod.radius, 3.0) / PACKING, dirt)
+	dirt_launched += used
+	launch(clod, pos + away * clod.radius, velocity, used)
+	return used
+
+
+## A random idle clod of this size below a radius, or null. Lumps must also be filled by `dirt`.
+func _take_random(size: Size, limit: float, dirt: float) -> Clod:
+	var list := _free[size]
+	for attempt in mini(4, list.size()):
+		var i := randi() % list.size()
+		var clod: Clod = list[i]
+		if clod.radius > limit or (size != Size.CRUMB and dirt < pow(clod.radius, 3.0) / PACKING):
+			continue
+		list[i] = list[-1]
+		list.pop_back()
+		return clod
+	return null
+
+
+func can_loosen() -> bool:
+	return _loose_dirt < MAX_LOOSE
+
+
+## Turns dirt broken out of a box into clods that start where the ground was.
+func loosen(dirt: float, frame: Transform3D, half: Vector3, velocity: Vector3) -> void:
+	if dirt <= 0.0:
+		return
+	var entry := Loose.new()
+	entry.dirt = dirt
+	entry.frame = frame
+	entry.half = half
+	entry.velocity = velocity
+	_loose.append(entry)
+	_loose_dirt += dirt
+
+
+func _release_loose() -> void:
+	for i in LOOSE_PER_TICK:
+		if _loose.is_empty():
+			_loose_dirt = 0.0
+			return
+		var entry: Loose = _loose[0]
+		var spot := entry.frame * (entry.half * Vector3(randf_range(-0.7, 0.7), randf_range(-0.7, 0.7), randf_range(-0.7, 0.7)))
+		var used := crumble_out(entry.dirt, terrain.surface_above(spot), entry.velocity * randf_range(0.6, 1.3))
+		if used <= 0.0:
+			return
+		entry.dirt -= used
+		_loose_dirt -= used
+		if entry.dirt < 0.0001:
+			_loose.pop_front()
+
+
 ## Dirt inside a box, given in the space of `frame`. Pushed dirt is kept from merging and wears
 ## down: faster in a heavy pile or at speed. At most one clod crumbles per call.
 func carried(frame: Transform3D, box: AABB, speed: float, delta: float) -> float:
@@ -313,6 +396,7 @@ func shove(center: Vector3, radius: float, speed: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	_build(BUILDS_PER_TICK)
+	_release_loose()
 	for i in mini(maxi(LAUNCHES_PER_TICK, _pending.size() / 6), _pending.size()):
 		var next: Array = _pending.pop_back()
 		launch(next[0], next[1], next[2])
@@ -344,6 +428,8 @@ func _physics_process(delta: float) -> void:
 		var velocity := body.linear_velocity
 		if clod.size == Size.SLAB and not was_loose:
 			var jolt := (velocity - clod.velocity + Vector3.DOWN * _gravity * -delta).length()
+			if jolt > BREAK_SPEED and _touches_ground(clod):
+				struck.emit(pos + Vector3.DOWN * clod.radius, Vector3.UP, 0.5 * body.mass * jolt * jolt, clod.velocity)
 			if jolt > BREAK_SPEED and _break(clod, velocity):
 				live.remove_at(i)
 				continue
@@ -351,7 +437,7 @@ func _physics_process(delta: float) -> void:
 		# Slow rollers count as still after a while, so nothing creeps downhill for ages.
 		var limit := STILL_SPEED * maxf(1.0, clod.age - 3.0)
 		clod.still = clod.still + delta if velocity.length() < limit else 0.0
-		var buried := clod.age > GRACE * 2.0 and terrain.is_solid(pos)
+		var buried := clod.age > GRACE * 2.0 and terrain.is_solid(pos) and terrain.distance_at(pos) < 0.0
 		if buried or clod.age > MAX_AGE or clod.still > PERCHED_TIME or (clod.still > STILL_TIME and _touches_ground(clod)):
 			clod.queued = true
 			if buried or clod.size == Size.CRUMB:
@@ -448,8 +534,10 @@ func _deposit(pos: Vector3, dirt: float) -> void:
 	else:
 		var hit := terrain.raycast_down(pos + Vector3.UP * 0.2, 100.0)
 		if hit.is_empty():
-			return
-		terrain.deposit(hit.position, hit.normal, radius)
+			# Just under the ground's collider, which lags behind the voxels.
+			terrain.deposit(pos, Vector3.UP, radius)
+		else:
+			terrain.deposit(hit.position, hit.normal, radius)
 	mounds += 1
 	dirt_returned += dirt
 

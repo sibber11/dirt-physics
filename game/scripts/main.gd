@@ -13,6 +13,7 @@ const WALK_HEIGHT := 4.6
 
 var terrain := DirtTerrain.new()
 var clods := ClodPool.new()
+var breaker := EarthBreaker.new()
 var camera := Camera3D.new()
 var dozer := Dozer.new()
 var truck := DumpTruck.new()
@@ -86,6 +87,11 @@ func _build_world() -> void:
 		add_child(each)
 	player.setup(terrain, _parked(WorldMap.PLAYER_START))
 	add_child(player)
+	breaker.setup(terrain, clods)
+	add_child(breaker)
+	for each in vehicles:
+		breaker.watch(each)
+	trees.felled.connect(breaker.watch)
 	trees.setup(terrain, vehicles)
 	add_child(trees)
 	grass.setup(terrain)

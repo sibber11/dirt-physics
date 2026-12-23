@@ -25,7 +25,7 @@ func _initialize() -> void:
 		d._tick += 1
 		d.engine.run(d.throttle, d.load_dirt, 1.0 / 60.0)
 		var box := AABB(Vector3(-4, -1, -5.5), Vector3(8, 5.5, 5.7))
-		for part: Array in [["drive", d._drive], ["blade", d._move_blade.bind(1.0 / 60.0)], ["dig", d._dig],
+		for part: Array in [["drive", d._drive], ["blade", d._move_blade.bind(1.0 / 60.0)], ["dig", d._dig.bind(1.0 / 60.0)],
 				["carried", func(): if i % 4 == 0: d.load_dirt = main.clods.carried(d._blade_frame(), box, d.linear_velocity.length(), wear)],
 				["clods", main.clods._physics_process.bind(1.0 / 60.0)]]:
 			var t := Time.get_ticks_usec()
