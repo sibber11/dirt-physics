@@ -8,5 +8,8 @@ for s in $runs; do
 done
 fail=0
 for p in $pids; do wait "$p" || fail=1; done
-for s in $runs; do echo "== $s"; grep -vE '^$|^Godot Engine' "$out/$s"; done
+for s in $runs; do
+	echo "== $s"; grep -vE '^$|^Godot Engine' "$out/$s"
+	grep -q '^FAILURES: 0$' "$out/$s" || { echo "NOT CLEAN: $s"; fail=1; }
+done
 exit $fail
