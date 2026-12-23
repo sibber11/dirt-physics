@@ -148,7 +148,7 @@ func strike(pos: Vector3, normal: Vector3, energy: float, velocity: Vector3) -> 
 	_holes_left -= 1
 	broken += 1
 	dirt_broken += dirt
-	_clods.loosen(dirt, frame, half, velocity.slide(normal) * CARRY + normal * 2.0)
+	_clods.loosen(dirt, frame, half, velocity.slide(normal) * CARRY + normal * 2.0, ClodPool.EARTH_RADIUS, _terrain.dug_kind)
 	if _untidy.all(func(due: Array) -> bool: return due[1].distance_to(pos) > TIDY_GAP):
 		_untidy.append([_tick + TIDY_AFTER, pos])
 	return true

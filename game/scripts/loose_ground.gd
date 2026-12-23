@@ -4,12 +4,11 @@ extends RefCounted
 const HALF := DirtTerrain.HALF
 const SIZE := HALF * 2
 const REACH := 1.2
-const GIVE := 0.8
 const THIN := 0.12
 const TREAD := Vector2(0.6, 1.3)
 const AHEAD := 0.2
 const RIM := Vector2(1.6, 2.6)
-const CRUMBLE := 0.2
+const TRACE := 0.02
 const STEP := 0.08
 const GRAIN := 500.0 / 32767.0
 const WINDOW := 3
@@ -21,8 +20,11 @@ var texture: ImageTexture
 var _terrain: DirtTerrain
 var _depth := PackedFloat32Array()
 var _packed := PackedFloat32Array()
-var _image := Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGF)
+var _image := Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGBF)
 var _stale := false
+var _kind := PackedByteArray()
+var _natural := PackedByteArray()
+var _foreign := PackedFloat32Array()
 var _sink := PackedFloat32Array()
 var _rise := PackedFloat32Array()
 var _owed := 0.0
@@ -33,9 +35,14 @@ func _init(terrain: DirtTerrain) -> void:
 	_depth.resize(SIZE * SIZE)
 	_packed.resize(SIZE * SIZE)
 	_sink.resize(SIZE * SIZE)
+	_kind.resize(SIZE * SIZE)
+	_natural.resize(SIZE * SIZE)
+	_foreign.resize(SIZE * SIZE)
 	_rise.resize(SIZE * SIZE)
 	for z in SIZE:
 		for x in SIZE:
+			_kind[z * SIZE + x] = WorldMap.soil_at(x - HALF, z - HALF)
+			_natural[z * SIZE + x] = WorldMap.natural_soil(x - HALF, z - HALF)
 			_set_cell(z * SIZE + x, WorldMap.loose_at(x - HALF, z - HALF), 0.0)
 	texture = ImageTexture.create_from_image(_image)
 
@@ -57,14 +64,55 @@ func compactness_at(pos: Vector3) -> float:
 
 
 func softness_at(pos: Vector3, firmness: float) -> float:
-	return clampf(firmness - compactness_at(pos), 0.0, 1.0) * minf(depth_at(pos), 1.0)
+	var kind := kind_at(pos)
+	var packed := compactness_at(pos)
+	var soft := clampf(firmness * Soil.FIRMEST[kind] - packed, 0.0, 1.0) + Soil.DRAG[kind] * (1.0 - packed)
+	return soft * minf(depth_at(pos), 1.0)
 
 
-func shift(x: int, z: int, rise: float) -> void:
+func kind_at(pos: Vector3) -> int:
+	var cell := _cell(roundi(pos.x), roundi(pos.z))
+	return _kind[cell] if cell >= 0 else Soil.Kind.DIRT
+
+
+func kind_below(pos: Vector3) -> int:
+	var cell := _cell(roundi(pos.x), roundi(pos.z))
+	if cell < 0:
+		return Soil.Kind.DIRT
+	return _natural[cell] if _terrain.is_solid(pos + Vector3.UP * _depth[cell]) else _kind[cell]
+
+
+func dig(x: int, z: int, volume: float, mix: Soil.Mix) -> void:
+	var cell := _cell(x, z)
+	if cell < 0 or volume <= 0.0:
+		return
+	var from_loose := minf(volume, _depth[cell])
+	mix.add(_kind[cell], from_loose)
+	mix.add(_natural[cell], volume - from_loose)
+	shift(x, z, -volume)
+
+
+func _mix_in(cell: int, rise: float, kind: int) -> void:
+	if kind == _kind[cell]:
+		_foreign[cell] = maxf(0.0, _foreign[cell] - rise)
+		return
+	_foreign[cell] += rise
+	var depth := _depth[cell] + rise
+	if _foreign[cell] > depth / 2.0:
+		_kind[cell] = kind
+		_foreign[cell] = maxf(0.0, depth - _foreign[cell])
+
+
+func shift(x: int, z: int, rise: float, kind := -1) -> void:
 	var cell := _cell(x, z)
 	if cell < 0 or rise == 0.0:
 		return
 	var depth := maxf(0.0, _depth[cell] + rise)
+	if rise > 0.0:
+		_mix_in(cell, rise, _kind[cell] if kind < 0 else kind)
+	elif depth < TRACE:
+		_kind[cell] = _natural[cell]
+		_foreign[cell] = 0.0
 	_set_cell(cell, depth, _packed[cell] * _depth[cell] / depth if rise > 0.0 else _packed[cell])
 
 
@@ -90,10 +138,11 @@ func press(feet: Array[Vector3], out: Vector3, ahead: Vector3, firmness: float, 
 				if pressed.has(at) or _depth[cell] < THIN:
 					continue
 				var weight := 1.0 - smoothstep(TREAD.x, TREAD.y, Vector2(x - foot.x, z - foot.z).length())
-				var gain := (firmness - _packed[cell]) * share * weight
+				var soil := _kind[cell]
+				var gain := (firmness * Soil.FIRMEST[soil] - _packed[cell]) * minf(share * Soil.PACK_RATE[soil], 1.0) * weight
 				if gain < 0.002:
 					continue
-				var sink := minf(_depth[cell], REACH) * gain * GIVE
+				var sink := minf(_depth[cell], REACH) * gain * Soil.GIVE[soil]
 				pressed[at] = true
 				pushed += sink
 				_sink[cell] += sink
@@ -106,7 +155,7 @@ func press(feet: Array[Vector3], out: Vector3, ahead: Vector3, firmness: float, 
 				var spot: Vector3 = foot + (part[0] as Vector3) * lerpf(RIM.x, RIM.y, step / 2.0)
 				var at := Vector2i(roundi(spot.x), roundi(spot.z))
 				edges[at] = edges.get(at, 0.0) + pushed * float(part[1]) / 3.0
-	return 0.0 if pressed.is_empty() else _move(feet, pressed, edges, CRUMBLE)
+	return 0.0 if pressed.is_empty() else _move(feet, pressed, edges, Soil.CRUMBLE[kind_at(feet[0])])
 
 
 func roll(drum: Transform3D, half: Vector2, firmness: float, share: float) -> float:
@@ -140,7 +189,7 @@ func roll(drum: Transform3D, half: Vector2, firmness: float, share: float) -> fl
 			edges[at] = -excess
 		if _depth[cell] < THIN:
 			continue
-		_set_cell(cell, _depth[cell], maxf(_packed[cell], lerpf(_packed[cell], firmness, share)))
+		_set_cell(cell, _depth[cell], maxf(_packed[cell], lerpf(_packed[cell], firmness * Soil.FIRMEST[_kind[cell]], share)))
 		if excess > FLAT:
 			pressed[at] = true
 			_sink[cell] += minf(excess, _depth[cell]) * share
@@ -165,6 +214,7 @@ func _move(feet: Array[Vector3], pressed: Dictionary, edges: Dictionary, crumble
 	buffer.create(size.x, size.y, size.z)
 	_terrain.tool.copy(origin, buffer, channel, false)
 	var taken := 0.0
+	var kind := _kind[_cell(sinking[0].x, sinking[0].y)]
 	for at: Vector2i in sinking:
 		var cell := _cell(at.x, at.y)
 		var gone := _slide(buffer, size, at.x - origin.x, at.y - origin.z, -_sink[cell])
@@ -190,7 +240,7 @@ func _move(feet: Array[Vector3], pressed: Dictionary, edges: Dictionary, crumble
 			_rise[cell] = 0.0
 			if _depth[cell] <= 0.0 and added > 0.0:
 				covered = Vector3(at.x, feet[0].y, at.y)
-			shift(at.x, at.y, added)
+			shift(at.x, at.y, added, kind)
 	_terrain.tool.paste(origin, buffer, channel)
 	if covered != Vector3.INF:
 		_terrain.changed.emit(covered, 1.0)
@@ -220,5 +270,5 @@ func _cell(x: int, z: int) -> int:
 func _set_cell(cell: int, depth: float, packed: float) -> void:
 	_depth[cell] = depth
 	_packed[cell] = packed
-	_image.set_pixel(cell % SIZE, cell / SIZE, Color(depth, packed, 0))
+	_image.set_pixel(cell % SIZE, cell / SIZE, Color(depth, packed, _kind[cell]))
 	_stale = true

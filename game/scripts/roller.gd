@@ -28,7 +28,7 @@ func help() -> String:
 
 
 func status() -> String:
-	return "ground %.0f%% packed   %s" % [ground_packed * 100.0, engine_text()]
+	return "%s %.0f%% packed   %s" % [Soil.NAMES[_terrain.loose.kind_at(global_position)] if ground_packed < 1.0 else "ground", ground_packed * 100.0, engine_text()]
 
 
 func _press_ground(delta: float) -> void:

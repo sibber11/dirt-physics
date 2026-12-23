@@ -69,7 +69,7 @@ func status() -> String:
 	var doing := "tipping" if tipping else ("digging" if bucket_setting < CUTTING else "raised")
 	if doing == "digging" and _full:
 		doing = "FULL: raise it"
-	return "bucket %.0f%% full   %s   %s" % [load_dirt / CAPACITY * 100.0, doing, engine_text()]
+	return "bucket %.0f%% full%s   %s   %s" % [load_dirt / CAPACITY * 100.0, load_name(), doing, engine_text()]
 
 
 func _work(delta: float) -> void:
@@ -107,11 +107,13 @@ func _dig(frame: Transform3D) -> void:
 	var box := frame * Transform3D(Basis.IDENTITY, CUT)
 	if bucket_setting < CUTTING and _wants_dirt():
 		_last_cut = frame.origin
-		_clods.loosen(_take_ground(box, CUT_HALF), frame * Transform3D(Basis.IDENTITY, BREAK), BREAK_HALF, linear_velocity * 0.9 + Vector3.UP * 1.5, ClodPool.CHUNK_RADIUS)
+		var taken := _take_ground(box, CUT_HALF)
+		_clods.loosen(taken, frame * Transform3D(Basis.IDENTITY, BREAK), BREAK_HALF, linear_velocity * 0.9 + Vector3.UP * 1.5, ClodPool.CHUNK_RADIUS, _terrain.dug_kind)
 	elif (_full or bucket_setting >= CUTTING) and _clods.can_loosen() and _tool_in_ground(frame, LoaderModel.WIDTH, -LoaderModel.DEPTH):
 		# Raised or full, the bucket knocks the ground loose instead of picking it up.
 		_last_cut = frame.origin
-		_clods.loosen(_cut(box, CUT_HALF), box, CUT_HALF, linear_velocity)
+		var cut := _cut(box, CUT_HALF)
+		_clods.loosen(cut, box, CUT_HALF, linear_velocity, ClodPool.EARTH_RADIUS, _terrain.dug_kind)
 
 
 func _process(delta: float) -> void:

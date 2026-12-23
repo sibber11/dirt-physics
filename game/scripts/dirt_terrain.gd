@@ -13,6 +13,7 @@ const BEDROCK := -26.0
 
 var tool: VoxelTool
 var loose := LooseGround.new(self)
+var dug_kind: int = Soil.Kind.DIRT
 var _crumb_tasks: Array[int] = []
 var _probe := SphereShape3D.new()
 var _probe_query := PhysicsShapeQueryParameters3D.new()
@@ -79,6 +80,7 @@ func scoop(frame: Transform3D, half: Vector3) -> float:
 	tool.copy(origin, buffer, 1 << VoxelBuffer.CHANNEL_SDF, false)
 	var inverse := frame.affine_inverse()
 	var volume := 0.0
+	var mix := Soil.Mix.new()
 	for z in size.z:
 		for x in size.x:
 			var column := 0.0
@@ -91,9 +93,10 @@ func scoop(frame: Transform3D, half: Vector3) -> float:
 				if inside > old:
 					column += filled(old) - filled(inside)
 					buffer.set_voxel_f(inside, x, y, z, VoxelBuffer.CHANNEL_SDF)
-			loose.shift(origin.x + x, origin.z + z, -column)
+			loose.dig(origin.x + x, origin.z + z, column, mix)
 			volume += column
 	if volume > 0.0:
+		dug_kind = mix.main()
 		tool.paste(origin, buffer, 1 << VoxelBuffer.CHANNEL_SDF)
 		changed.emit(frame.origin, half.x)
 	return volume
@@ -163,7 +166,7 @@ static func _find_crumbs(buffer: VoxelBuffer, size: int) -> Array[Vector3i]:
 ## Adds a clod's worth of dirt as a low mound: the cap of a larger, sunken sphere.
 ## These ratios give the cap about the same volume as a ball of the clod's radius on flat ground,
 ## and more on top of a pile. Returns the volume it really added.
-func deposit(ground: Vector3, normal: Vector3, clod_radius: float) -> float:
+func deposit(ground: Vector3, normal: Vector3, clod_radius: float, kind := Soil.Kind.DIRT) -> float:
 	var center := ground - normal * clod_radius * 0.7
 	var before := _columns_around(center, clod_radius * 1.7)
 	tool.mode = VoxelTool.MODE_ADD
@@ -172,7 +175,7 @@ func deposit(ground: Vector3, normal: Vector3, clod_radius: float) -> float:
 	var after := _columns_around(center, clod_radius * 1.7)
 	var added := 0.0
 	for at: Vector2i in after:
-		loose.shift(at.x, at.y, after[at] - before[at])
+		loose.shift(at.x, at.y, after[at] - before[at], kind)
 		added += after[at] - before[at]
 	return added
 

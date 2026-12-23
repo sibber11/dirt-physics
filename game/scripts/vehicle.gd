@@ -139,6 +139,10 @@ func release() -> void:
 	tipping = false
 
 
+func load_name() -> String:
+	return " of " + Soil.NAMES[heap.kind] if heap.dirt > 0.0 else ""
+
+
 func room() -> float:
 	return maxf(0.0, capacity - load_dirt)
 
@@ -320,7 +324,7 @@ func _press_ground(delta: float) -> void:
 		if _crumbs > CRUMBS and _clods.can_loosen():
 			var edge := feet[0] + out * LooseGround.RIM.x + Vector3.UP * 0.4
 			rut_dirt += _crumbs / VOLUME_PER_DIRT
-			_clods.loosen(_crumbs / VOLUME_PER_DIRT, Transform3D(Basis.IDENTITY, edge), Vector3(0.4, 0.2, 0.4), out * 1.5 + Vector3.UP * 1.5, ClodPool.CHUNK_RADIUS)
+			_clods.loosen(_crumbs / VOLUME_PER_DIRT, Transform3D(Basis.IDENTITY, edge), Vector3(0.4, 0.2, 0.4), out * 1.5 + Vector3.UP * 1.5, ClodPool.CHUNK_RADIUS, _terrain.loose.kind_at(feet[0]))
 			_crumbs = 0.0
 
 

@@ -37,6 +37,12 @@ const LOOSE_BED := Rect2(21, 32, 12, 16)
 const LOOSE_BED_DEPTH := 1.4
 const LOOSE_HEAPS: Array[Vector3] = [Vector3(28, -10, 5.0), Vector3(29, -20, 6.5)]
 const LOOSE_HEAP_SLOPE := 0.5
+const SOIL_PILES: Dictionary[int, Vector3] = {
+	Soil.Kind.SAND: Vector3(29, -34, 6.0),
+	Soil.Kind.GRAVEL: Vector3(16, -34, 6.0),
+	Soil.Kind.WET: Vector3(4, -34, 6.0),
+}
+const WET_REACH := 11.0
 
 static var _noise := _make_noise()
 
@@ -95,9 +101,24 @@ static func height_at(x: float, z: float) -> float:
 static func loose_at(x: float, z: float) -> float:
 	var inside := minf(minf(x - LOOSE_BED.position.x, LOOSE_BED.end.x - x), minf(z - LOOSE_BED.position.y, LOOSE_BED.end.y - z))
 	var depth := LOOSE_BED_DEPTH * smoothstep(0.0, 3.0, inside)
-	for heap in LOOSE_HEAPS:
-		depth = maxf(depth, (heap.z - Vector2(x - heap.x, z - heap.y).length()) * LOOSE_HEAP_SLOPE)
+	for heap: Vector3 in LOOSE_HEAPS + SOIL_PILES.values():
+		depth = maxf(depth, _heap_depth(heap, x, z))
 	return depth
+
+
+static func _heap_depth(heap: Vector3, x: float, z: float) -> float:
+	return (heap.z - Vector2(x - heap.x, z - heap.y).length()) * LOOSE_HEAP_SLOPE
+
+
+static func soil_at(x: float, z: float) -> int:
+	for kind in SOIL_PILES:
+		if _heap_depth(SOIL_PILES[kind], x, z) > 0.0:
+			return kind
+	return natural_soil(x, z)
+
+
+static func natural_soil(x: float, z: float) -> int:
+	return Soil.Kind.WET if channel_distance(x, z) < WET_REACH else Soil.Kind.DIRT
 
 
 static func _cliff(x: float, z: float, foot: float) -> float:

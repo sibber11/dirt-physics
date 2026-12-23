@@ -49,6 +49,11 @@ fills it from the ground or from loose clods. Hold E to raise it all the way, dr
 truck's bed until almost touching, and hold C to tip it out. Three buckets nearly fill the truck.
 `crawler.gd` holds what it shares with the dozer.
 
+Materials: dirt, wet dirt, sand and gravel. A pile of each lies south of the river, and ground close to the water is wet.
+Gravel hardly gives way and packs firm. Wet dirt ruts and keeps slowing vehicles. Sand never packs firm and heaps flatter.
+Chunks and loads keep their material; a mixed load counts as what most of it is. Each spot of ground holds one loose material,
+with no layers under it. `soil.gd` has the numbers, `SOIL_PILES` in `world_map.gd` the places.
+
 Roller: the green machine with two wide drums flattens ruts and packs loose dirt. Drive over it slowly, about four passes
 for the firmest ground; the status line shows how firmly the ground under the drums is packed. Rolled ground holds even a full truck,
 and digging makes it loose again. `roller.gd`.

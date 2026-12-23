@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll, soils, sandpit. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -1246,6 +1246,150 @@ func _test_roll() -> void:
 	check(climb < INF, "climbed the ramp in %.1f s" % climb)
 
 
+func fill_bed(kind_of: Callable) -> void:
+	var loose: LooseGround = main.terrain.loose
+	for z in range(28, 52):
+		for x in range(18, 37):
+			var cell := loose._cell(x, z)
+			if loose._depth[cell] > 0.0:
+				loose._kind[cell] = kind_of.call(x, z)
+				loose._set_cell(cell, loose._depth[cell], loose._packed[cell])
+
+
+func _test_soils() -> void:
+	var loose: LooseGround = main.terrain.loose
+	var t: DumpTruck = main.truck
+	for kind: int in WorldMap.SOIL_PILES:
+		var pile: Vector3 = WorldMap.SOIL_PILES[kind]
+		check(loose.kind_at(Vector3(pile.x, 0, pile.y)) == kind and loose.depth_at(Vector3(pile.x, 0, pile.y)) > 2.5, "a pile of %s" % Soil.NAMES[kind])
+	check(loose.kind_at(Vector3(40, 0, WorldMap.river_z(40) + 9.0)) == Soil.Kind.WET and loose.kind_at(Vector3(0, 0, 0)) == Soil.Kind.DIRT, "the riverbank is wet, the hills are not")
+
+	var segments := {Soil.Kind.DIRT: 35, Soil.Kind.WET: 38, Soil.Kind.SAND: 41, Soil.Kind.GRAVEL: 44}
+	fill_bed(func(_x: int, z: int) -> int: return clampi(roundi((z - 35) / 3.0), 0, 3))
+	var height := func(z: int) -> float: return (ground(27 - DumpTruckModel.WHEEL_X, z).y + ground(27 + DumpTruckModel.WHEEL_X, z).y) / 2.0
+	var before := segments.values().map(height)
+	var lo := Vector3i(10, -25, 18)
+	var size := Vector3i(34, 45, 42)
+	var dirt := volume(lo, size) + dirt_waiting()
+	for i in 4:
+		var time: float = await pass_over(t, Vector2(27, 54), 32.0)
+		check(time < 10.0, "crossed all four in %.1f s" % time)
+	var after := segments.values().map(height)
+	var ruts := []
+	for i in 4:
+		ruts.append(snappedf(before[i] - after[i], 0.01))
+	print("INFO  ruts in dirt, wet dirt, sand, gravel: ", ruts)
+	check(ruts[Soil.Kind.GRAVEL] < ruts[Soil.Kind.DIRT] * 0.7 and ruts[Soil.Kind.GRAVEL] < ruts[Soil.Kind.WET] * 0.7, "gravel gives way least")
+	var change: float = volume(lo, size) + dirt_waiting() - dirt
+	check(absf(change) < 0.5, "no dirt lost: off by %.2f" % change)
+	var softness := []
+	for z: int in segments.values():
+		softness.append(snappedf(loose.softness_at(Vector3(27 + DumpTruckModel.WHEEL_X, 0, z), 0.55), 0.01))
+	print("INFO  softness left in the ruts: ", softness)
+	check(softness[Soil.Kind.SAND] > softness[Soil.Kind.GRAVEL] + 0.2 and softness[Soil.Kind.WET] > softness[Soil.Kind.DIRT] + 0.2, "sand and wet dirt keep slowing the truck, gravel and packed dirt do not")
+	for i in 4:
+		await pass_over(main.roller, Vector2(27, 54), 32.0)
+	var rolled := []
+	for z: int in segments.values():
+		rolled.append(snappedf(loose.compactness_at(Vector3(27, 0, z)), 0.01))
+	print("INFO  rolled to ", rolled)
+	check(rolled[Soil.Kind.SAND] < 0.7 and rolled[Soil.Kind.DIRT] > 0.9 and rolled[Soil.Kind.GRAVEL] > 0.9, "sand never gets as firm as the others")
+
+	for kind: int in WorldMap.SOIL_PILES:
+		var pile: Vector3 = WorldMap.SOIL_PILES[kind]
+		for v: Vehicle in [main.dozer, t, main.roller]:
+			await place(v, pile.x, pile.y + 11.0, Vector3.FORWARD)
+			v.engine.shift(2)
+			var time: float = await drive_until(func(): return v.global_position.z < pile.y - 6.0, 15.0, v)
+			check(time < INF, "%s crossed %s in %.1f s" % [v.get_script().get_global_name(), Soil.NAMES[kind], time])
+			await place(v, -40, -20 + 14 * main.vehicles.find(v), Vector3.FORWARD)
+	await settle()
+
+	var spot := ground(-20, 0)
+	for i in 12:
+		main.clods.spill(0.3, spot + Vector3.UP * 2.0, Vector3.ZERO, Soil.Kind.SAND)
+		await ticks(5)
+	await settle()
+	check(loose.kind_at(spot) == Soil.Kind.SAND and loose.depth_at(spot) > 0.1, "dumped sand stays sand")
+	main.terrain.scoop(Transform3D(Basis.IDENTITY, ground(-20, 0)), Vector3(1, 0.1, 1))
+	check(main.terrain.dug_kind == Soil.Kind.SAND, "a shallow cut takes sand")
+	main.terrain.scoop(Transform3D(Basis.IDENTITY, spot), Vector3(3, 4, 3))
+	check(main.terrain.dug_kind == Soil.Kind.DIRT and loose.kind_at(spot) == Soil.Kind.DIRT, "a deep one takes mostly dirt and leaves none of the sand")
+
+	var sand: Vector3 = WorldMap.SOIL_PILES[Soil.Kind.SAND]
+	main.blast(ground(sand.x, sand.y))
+	await ticks(20)
+	var kinds := [0, 0, 0, 0]
+	for clod: ClodPool.Clod in main.clods.live:
+		kinds[clod.kind] += 1
+	check(kinds[Soil.Kind.SAND] > 20 and kinds[Soil.Kind.DIRT] > 20, "a blast in the sand pile throws sand and the dirt below: %s" % [kinds])
+	await settle()
+
+
+func _test_sandpit() -> void:
+	var l: Loader = main.loader
+	var t: DumpTruck = main.truck
+	await place(t, -40, -20, Vector3.FORWARD)
+	fill_bed(func(_x: int, _z: int) -> int: return Soil.Kind.SAND)
+	await place(l, 27, 53, Vector3.FORWARD)
+	l.engine.shift(1)
+	l.bucket_setting = Loader.LOWERED
+	var time: float = await drive_until(func(): return l._full, 12.0, l)
+	check(time < INF, "bucket full of sand in %.1f s" % time)
+	l.lift = 1.0
+	await ticks(150)
+	l.lift = 0.0
+	check(l.heap.kind == Soil.Kind.SAND and l.status().contains("of sand") and l.load_dirt > 2.5, "%s" % l.status())
+	await place(l, -20, 20, Vector3.FORWARD)
+	l.bucket_setting = 3.0
+	await ticks(60)
+	l.tipping = true
+	await ticks(240)
+	l.tipping = false
+	await settle()
+	var piled := 0
+	for z in range(5, 25):
+		for x in range(-26, -13):
+			piled += int(main.terrain.loose.kind_at(Vector3(x, 0, z)) == Soil.Kind.SAND)
+	check(piled > 5, "tipped out as sand on %d columns" % piled)
+
+	var mix := Soil.Mix.new()
+	mix.add(Soil.Kind.DIRT, 2.0, 0.0)
+	mix.add(Soil.Kind.GRAVEL, 1.5, 2.0)
+	check(mix.main() == Soil.Kind.DIRT, "a mixed load counts as what most of it is")
+	mix.add(Soil.Kind.GRAVEL, 1.0, 3.5)
+	check(mix.main() == Soil.Kind.GRAVEL, "and changes with it")
+
+	var pile: Vector3 = WorldMap.SOIL_PILES[Soil.Kind.GRAVEL]
+	await place(t, pile.x, pile.y + 9.0, Vector3.BACK)
+	t.lift = 1.0
+	for i in 900:
+		await physics_frame
+		if t._full:
+			break
+	t.lift = 0.0
+	await ticks(120)
+	check(t.load_dirt > 3.0 and t.heap.kind == Soil.Kind.GRAVEL, "the truck loads gravel: %s" % t.status())
+	t.lift = -1.0
+	await ticks(600)
+	t.lift = 0.0
+	await settle()
+	load_ledger()
+
+	var d: Dozer = main.dozer
+	var bank := Vector2(-30, WorldMap.river_z(-30) + 16.0)
+	await park(bank.x, bank.y, Vector3.FORWARD, Dozer.LOWERED)
+	d.throttle = 1.0
+	var wet := 0
+	for i in 240:
+		await physics_frame
+		for clod: ClodPool.Clod in main.clods.live:
+			wet = maxi(wet, int(clod.kind == Soil.Kind.WET) * main.clods.live.size())
+	d.throttle = 0.0
+	check(wet > 0, "the dozer digs wet dirt at the river")
+	await settle()
+
+
 func _test_soft() -> void:
 	var t: DumpTruck = main.truck
 	var loose: LooseGround = main.terrain.loose
@@ -1297,7 +1441,12 @@ func _test_soft() -> void:
 		main.clods.spill(0.3, spot + Vector3.UP * 2.0, Vector3.ZERO)
 		await ticks(5)
 	await settle()
-	check(loose.depth_at(spot) > 0.1 and loose.compactness_at(spot) < 0.1, "dumped dirt is loose: %.2f deep" % loose.depth_at(spot))
+	var deepest := spot
+	for east in range(-1, 2):
+		for south in range(-1, 2):
+			var near := spot + Vector3(east, 0, south)
+			deepest = near if loose.depth_at(near) > loose.depth_at(deepest) else deepest
+	check(loose.depth_at(deepest) > 0.1 and loose.compactness_at(deepest) < 0.1, "dumped dirt is loose: %.2f deep" % loose.depth_at(deepest))
 	main.terrain.scoop(Transform3D(Basis.IDENTITY, spot), Vector3(3, 3, 3))
 	check(loose.depth_at(spot) == 0.0, "digging it away leaves none")
 

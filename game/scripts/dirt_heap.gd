@@ -6,8 +6,7 @@ extends Node3D
 ## Positions are in the space of the container: y is up from its floor when it stands level.
 
 const CELL := 0.42
-## Steepest slope at rest, as rise over run, and while tipping shakes the dirt loose.
-const REPOSE := 1.1
+## Steepest slope, as rise over run, while tipping shakes the dirt loose.
 const SHAKEN := 0.3
 ## Slope a chunk lying on the heap starts to roll down.
 const ROLLS := 0.9
@@ -46,11 +45,13 @@ var dirt := 0.0
 var falling := 0.0
 var spots: Array[Array] = []
 var riders: Array[Rider] = []
+var kind: int = Soil.Kind.DIRT
 ## Width of the pour compared with the container, and how fast it leaves the edge.
 var pour_width := 1.0
 var pour_speed := 1.5
 
 var _clods: ClodPool
+var _mix := Soil.Mix.new()
 ## Left, right, front (-Z) and back edges, and the height of the wall at each.
 var _low: Vector2
 var _size: Vector2
@@ -99,6 +100,14 @@ func setup(clods: ClodPool) -> void:
 	add_child(_lumps)
 
 
+func _show_kind() -> void:
+	if kind != _mix.main():
+		kind = _mix.main()
+		_surface.set_instance_shader_parameter("kind", float(kind))
+		_lumps.set_instance_shader_parameter("kind", float(kind))
+		_touch()
+
+
 func set_rim(edge: int, height: float) -> void:
 	_rims[edge] = height
 
@@ -144,6 +153,8 @@ func board(frame: Transform3D, box: AABB, carrier: Vector3, depth := 0.0) -> flo
 		rider.rest = randf_range(REST.x, REST.y)
 		_clods.pick_up(clod)
 		riders.append(rider)
+		_mix.add(clod.kind, clod.dirt, dirt)
+		_show_kind()
 		dirt += clod.dirt
 		gained += clod.dirt
 	return gained
@@ -182,7 +193,7 @@ func pour(count: int, frame: Transform3D, carrier: Vector3) -> float:
 		var spot: Array = spots.pick_random()
 		var pos: Vector3 = spot[0] + Vector3(randf_range(-0.2, 0.2), randf_range(0.0, 0.25), randf_range(-0.2, 0.2))
 		pos.x *= pour_width
-		var used := _clods.crumble_out(falling, frame * pos, carrier + frame.basis * (spot[1] as Vector3) * pour_speed * randf_range(0.7, 1.3), Vector3.ZERO, ClodPool.CHUNK_RADIUS)
+		var used := _clods.crumble_out(falling, frame * pos, carrier + frame.basis * (spot[1] as Vector3) * pour_speed * randf_range(0.7, 1.3), Vector3.ZERO, ClodPool.CHUNK_RADIUS, kind)
 		if used <= 0.0:
 			break
 		falling = maxf(0.0, falling - used)
@@ -283,7 +294,7 @@ func _run_out(volume: float, from: int, edge: int) -> void:
 
 ## One sweep: columns too steep for their neighbour, or too high for the wall, give dirt away.
 func _slump(up: Vector3, shaken: bool) -> void:
-	var repose := SHAKEN if shaken else REPOSE
+	var repose := SHAKEN if shaken else Soil.REPOSE[kind]
 	var wide := _columns.x
 	var deep := _columns.y
 	var step_x := up.x * _cell.x

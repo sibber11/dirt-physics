@@ -74,6 +74,7 @@ func _build_world() -> void:
 	var heights := (terrain.generator as HillsGenerator).height_image(DirtTerrain.HALF)
 	ground.set_shader_parameter("original_height", ImageTexture.create_from_image(heights))
 	ground.set_shader_parameter("loose_ground", terrain.loose.texture)
+	ground.set_shader_parameter("ground_kind", terrain.loose.texture)
 	ground.set_shader_parameter("half_size", float(DirtTerrain.HALF))
 	var lump: ShaderMaterial = ground.duplicate()
 	lump.set_shader_parameter("is_clod", true)
@@ -145,6 +146,7 @@ func blast(pos: Vector3) -> void:
 		if spot == Vector3.INF:
 			clods.give_back(clod)
 		else:
+			clod.kind = terrain.loose.kind_below(spot)
 			spots.append(spot)
 			pieces.append(clod)
 	terrain.carve(center, CRATER_RADIUS)

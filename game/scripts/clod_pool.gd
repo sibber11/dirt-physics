@@ -68,6 +68,8 @@ class Clod:
 	var mesh: MeshInstance3D
 	var radius: float
 	var size: Size
+	var kind: int = Soil.Kind.DIRT
+	var shown_kind: int = Soil.Kind.DIRT
 	## Dirt carried, as radius cubed. Pieces of a broken slab share the slab's dirt.
 	var dirt: float
 	var age: float
@@ -87,6 +89,7 @@ class Loose:
 	var half: Vector3
 	var velocity: Vector3
 	var limit: float
+	var kind: int
 
 class Heap:
 	var clods: Array[Clod] = []
@@ -260,6 +263,9 @@ func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
 	clod.velocity = velocity
 	clod.wear = 0.0
 	clod.strength = randf_range(SLAB_STRENGTH.x, SLAB_STRENGTH.y) * (1.0 if clod.size == Size.SLAB else LUMP_TOUGHNESS)
+	if clod.shown_kind != clod.kind:
+		clod.shown_kind = clod.kind
+		clod.mesh.set_instance_shader_parameter("kind", float(clod.kind))
 	clod.mesh.scale = Vector3.ONE * clod.radius
 	clod.body.global_transform = Transform3D(Basis.from_euler(Vector3(randf(), randf(), randf()) * TAU), pos)
 	clod.body.collision_layer = CRUMB_LAYER if clod.size == Size.CRUMB else LAYER
@@ -274,7 +280,7 @@ func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
 
 
 ## Turns up to `dirt` (radius cubed) into one loose clod. Returns the dirt used, 0 if none is free.
-func spill(dirt: float, pos: Vector3, velocity: Vector3) -> float:
+func spill(dirt: float, pos: Vector3, velocity: Vector3, kind := Soil.Kind.DIRT) -> float:
 	var roll := randf()
 	var first := Size.LUMP if roll < 0.7 else (Size.CRUMB if roll < 0.9 else Size.SLAB)
 	for size: int in [first, Size.LUMP, Size.CRUMB, Size.SLAB]:
@@ -288,6 +294,7 @@ func spill(dirt: float, pos: Vector3, velocity: Vector3) -> float:
 		_free[size].pop_back()
 		var used := minf(full, dirt)
 		dirt_launched += used
+		clod.kind = kind
 		launch(clod, pos + Vector3.UP * clod.radius, velocity, used)
 		return used
 	return 0.0
@@ -295,7 +302,8 @@ func spill(dirt: float, pos: Vector3, velocity: Vector3) -> float:
 
 ## Like spill, for ground that breaks: a random, smaller size, starting right at `pos`. With `away`
 ## the clod touches `pos` from that side instead of being centered on it.
-func crumble_out(dirt: float, pos: Vector3, velocity: Vector3, away := Vector3.ZERO, limit := EARTH_RADIUS) -> float:
+func crumble_out(dirt: float, pos: Vector3, velocity: Vector3, away := Vector3.ZERO, limit := EARTH_RADIUS, kind: int = Soil.Kind.DIRT) -> float:
+	limit = minf(limit, Soil.CHUNK_LIMIT[kind])
 	var first := Size.CRUMB if limit <= LUMP_RADIUS or randf() < EARTH_CRUMBS else Size.LUMP
 	var clod: Clod = null
 	for size: int in [first, Size.LUMP, Size.CRUMB]:
@@ -306,13 +314,14 @@ func crumble_out(dirt: float, pos: Vector3, velocity: Vector3, away := Vector3.Z
 		return 0.0
 	var used := minf(pow(clod.radius, 3.0) / PACKING, dirt)
 	dirt_launched += used
+	clod.kind = kind
 	launch(clod, pos + away * clod.radius, velocity, used)
 	return used
 
 
 ## Like crumble_out, for a small chunk thrown so that it reaches `target` after `time` seconds.
-func throw_chunk(dirt: float, from: Vector3, target: Vector3, time: float) -> float:
-	var used := crumble_out(dirt, from, Vector3.ZERO, Vector3.ZERO, CHUNK_RADIUS)
+func throw_chunk(dirt: float, from: Vector3, target: Vector3, time: float, kind: int) -> float:
+	var used := crumble_out(dirt, from, Vector3.ZERO, Vector3.ZERO, CHUNK_RADIUS, kind)
 	if used > 0.0:
 		var clod: Clod = live.back()
 		# Flight with air drag, solved for the starting speed.
@@ -342,7 +351,7 @@ func can_loosen() -> bool:
 
 
 ## Turns dirt broken out of a box into clods that start where the ground was.
-func loosen(dirt: float, frame: Transform3D, half: Vector3, velocity: Vector3, limit := EARTH_RADIUS) -> void:
+func loosen(dirt: float, frame: Transform3D, half: Vector3, velocity: Vector3, limit := EARTH_RADIUS, kind: int = Soil.Kind.DIRT) -> void:
 	if dirt <= 0.0:
 		return
 	var entry := Loose.new()
@@ -351,6 +360,7 @@ func loosen(dirt: float, frame: Transform3D, half: Vector3, velocity: Vector3, l
 	entry.half = half
 	entry.velocity = velocity
 	entry.limit = limit
+	entry.kind = kind
 	_loose.append(entry)
 	_loose_dirt += dirt
 
@@ -362,7 +372,7 @@ func _release_loose() -> void:
 			return
 		var entry: Loose = _loose[0]
 		var spot := entry.frame * (entry.half * Vector3(randf_range(-0.7, 0.7), randf_range(-0.7, 0.7), randf_range(-0.7, 0.7)))
-		var used := crumble_out(entry.dirt, terrain.surface_above(spot), entry.velocity * randf_range(0.6, 1.3), Vector3.ZERO, entry.limit)
+		var used := crumble_out(entry.dirt, terrain.surface_above(spot), entry.velocity * randf_range(0.6, 1.3), Vector3.ZERO, entry.limit, entry.kind)
 		if used <= 0.0:
 			return
 		entry.dirt -= used
@@ -531,6 +541,7 @@ func _break(clod: Clod, velocity: Vector3, kick := 4.0) -> bool:
 	var pos := clod.body.global_position
 	for piece in pieces:
 		var side := Vector3(randfn(0, 1), absf(randfn(0, 1)), randfn(0, 1)).normalized()
+		piece.kind = clod.kind
 		launch(piece, pos + side * clod.radius * 0.5, velocity + side * kick * randf_range(0.5, 1.5),
 			clod.dirt * pow(piece.radius, 3.0) / weight)
 	split += 1
@@ -548,7 +559,8 @@ func _take_smaller(size: Size, limit: float) -> Clod:
 
 
 func _add_to_heap(clod: Clod, pos: Vector3) -> void:
-	var cell := Vector3i((pos / CELL).floor())
+	var at := Vector3i((pos / CELL).floor())
+	var cell := Vector4i(at.x, at.y, at.z, clod.kind)
 	if not _heaps.has(cell):
 		_heaps[cell] = Heap.new()
 	var heap: Heap = _heaps[cell]
@@ -562,10 +574,10 @@ func _merge_batch() -> void:
 		var clod: Clod = _queue.pop_front()
 		live.erase(clod)
 		_disable(clod)
-		_deposit(clod.body.global_position, clod.dirt)
+		_deposit(clod.body.global_position, clod.dirt, clod.kind)
 		_sink(clod)
 		budget -= 1
-	for cell: Vector3i in _heaps.keys():
+	for cell: Vector4i in _heaps.keys():
 		if budget <= 0:
 			break
 		var heap: Heap = _heaps[cell]
@@ -575,12 +587,12 @@ func _merge_batch() -> void:
 		for clod in heap.clods:
 			center += clod.body.global_position * clod.dirt / heap.dirt
 			_sink(clod)
-		_deposit(center, heap.dirt)
+		_deposit(center, heap.dirt, cell.w)
 		_heaps.erase(cell)
 		budget -= 1
 
 
-func _deposit(pos: Vector3, dirt: float) -> void:
+func _deposit(pos: Vector3, dirt: float, kind: int) -> void:
 	mounds += 1
 	dirt_returned += dirt
 	# What earlier mounds added too much is taken off this one, and the other way round.
@@ -597,7 +609,7 @@ func _deposit(pos: Vector3, dirt: float) -> void:
 		if not hit.is_empty():
 			surface = hit.position
 			normal = hit.normal
-	_surplus += terrain.deposit(surface, normal, radius) / Vehicle.VOLUME_PER_DIRT - dirt
+	_surplus += terrain.deposit(surface, normal, radius, kind) / Vehicle.VOLUME_PER_DIRT - dirt
 
 
 ## Shrinks a merged clod into the new ground, hiding the few frames the terrain needs to rebuild.
@@ -610,6 +622,7 @@ func _sink(clod: Clod) -> void:
 
 
 func _release(clod: Clod) -> void:
+	clod.kind = Soil.Kind.DIRT
 	_park(clod)
 	give_back(clod)
 

@@ -36,6 +36,7 @@ var _model := DumpTruckModel.new()
 var _bites := 0
 ## Dirt bitten off that still has to be thrown, and where it was.
 var _bitten := 0.0
+var _bitten_kind: int = Soil.Kind.DIRT
 var _bite_at := Transform3D.IDENTITY
 
 
@@ -63,7 +64,7 @@ func help() -> String:
 
 
 func status() -> String:
-	return "bed %.0f%% full%s   %s" % [load_dirt / CAPACITY * 100.0, "   tipping" if tip > 0.0 else "", engine_text()]
+	return "bed %.0f%% full%s%s   %s" % [load_dirt / CAPACITY * 100.0, load_name(), "   tipping" if tip > 0.0 else "", engine_text()]
 
 
 func _work(delta: float) -> void:
@@ -96,6 +97,7 @@ func _bite() -> void:
 	var depth := BITE_DEPTH * minf(1.0, room())
 	_bite_at = Transform3D(global_basis, hit.position)
 	_bitten += _take_ground(Transform3D(global_basis, hit.position + global_basis.y * (BITE.y - depth)), BITE)
+	_bitten_kind = _terrain.dug_kind
 
 
 ## Throws the bitten dirt over the tailgate in chunks.
@@ -105,7 +107,7 @@ func _throw() -> void:
 			return
 		var from := _bite_at * Vector3(randf_range(-0.9, 0.9) * BITE.x, 0.1, randf_range(-0.9, 0.9) * BITE.z)
 		var to := global_transform * Vector3(randf_range(-1.6, 1.6), 3.2, randf_range(-0.6, 3.0))
-		var used := _clods.throw_chunk(_bitten, from, to, THROW_TIME * randf_range(0.95, 1.1))
+		var used := _clods.throw_chunk(_bitten, from, to, THROW_TIME * randf_range(0.95, 1.1), _bitten_kind)
 		if used <= 0.0:
 			return
 		_bitten = maxf(0.0, _bitten - used)

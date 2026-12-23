@@ -32,6 +32,7 @@ var blocked := false
 ## Dirt from the last cut, and how much of it should have come loose by now.
 var _last_spoil := 0.0
 var _due := 0.0
+var _spoil_mix := Soil.Mix.new()
 
 var _model := DozerModel.new()
 
@@ -103,6 +104,8 @@ func _dig(delta: float) -> void:
 		if not blocked:
 			_last_cut = frame.origin
 			var dirt := _cut(frame * Transform3D(Basis.IDENTITY, Vector3(0, 2.2, 0.1)), Vector3(BLADE_WIDTH / 2.0, 2.2, 0.9))
+			if dirt > 0.0:
+				_spoil_mix.add(_terrain.dug_kind, dirt, spoil)
 			spoil += dirt
 			cut_dirt += dirt
 			_last_spoil = spoil
@@ -130,7 +133,7 @@ func _break_up(frame: Transform3D, delta: float) -> void:
 		var height := _terrain.surface_above(ahead).y - ahead.y
 		var spot := frame * Vector3(x, 0.1 + height * randf(), BLADE_FACE - randf() * BREAK_DEPTH)
 		var lift_speed := (CURL.x + CURL.y * maxf(0.0, speed)) * randf_range(0.6, 1.3)
-		var used := _clods.crumble_out(spoil, spot, linear_velocity + Vector3.UP * lift_speed, forward() + global_basis.y * 0.6)
+		var used := _clods.crumble_out(spoil, spot, linear_velocity + Vector3.UP * lift_speed, forward() + global_basis.y * 0.6, ClodPool.EARTH_RADIUS, _spoil_mix.main())
 		if used <= 0.0:
 			break
 		spoil -= used

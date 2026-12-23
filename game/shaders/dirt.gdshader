@@ -7,6 +7,7 @@ uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
 // Height of the untouched ground, one texel per world unit. Anything off it was dug or dumped.
 uniform sampler2D original_height : filter_linear, repeat_disable;
 uniform sampler2D loose_ground : filter_linear, repeat_disable;
+uniform sampler2D ground_kind : filter_nearest, repeat_disable;
 uniform float half_size = 96.0;
 uniform float water_level = -2.5;
 // Middle lines of the canals as in WorldMap.river_z and canal_x: offset, swing, frequency.
@@ -17,6 +18,10 @@ uniform vec3 canal_line = vec3(-62.0, 4.0, 0.05);
 uniform vec3 grass_dark = vec3(0.045, 0.092, 0.016);
 uniform vec3 grass_light = vec3(0.125, 0.19, 0.038);
 instance uniform float tint = 1.0;
+instance uniform float kind = 0.0;
+
+const vec3 DAMP[4] = vec3[4](vec3(0.055, 0.031, 0.017), vec3(0.026, 0.017, 0.012), vec3(0.23, 0.165, 0.08), vec3(0.1, 0.1, 0.102));
+const vec3 DRY[4] = vec3[4](vec3(0.15, 0.095, 0.052), vec3(0.06, 0.04, 0.026), vec3(0.42, 0.32, 0.17), vec3(0.26, 0.25, 0.24));
 
 varying vec3 p;
 varying vec3 n;
@@ -85,6 +90,7 @@ void fragment() {
 	float before = 0.0;
 	float steep = 0.0;
 	float loose = 0.0;
+	int soil = int(kind + 0.5);
 	if (!is_clod) {
 		vec2 at = (p.xz + half_size) / (2.0 * half_size);
 		vec2 texel = vec2(0.5 / half_size, 0.0);
@@ -101,13 +107,16 @@ void fragment() {
 		float covered = smoothstep(0.1, 0.4, layer.r);
 		kept *= 1.0 - covered;
 		loose = covered * (1.0 - layer.g);
+		vec2 ragged = (vec2(fine, specks) - 0.5) * 1.6;
+		soil = int(texture(ground_kind, at + texel.xx * 0.5 + ragged * texel.x).b + 0.5);
 		dryness = kept;
 	}
-	vec3 damp_soil = vec3(0.055, 0.031, 0.017);
-	vec3 dry_soil = vec3(0.15, 0.095, 0.052);
-	vec3 col = mix(damp_soil, dry_soil, clamp(dryness * (0.7 + 0.6 * coarse), 0.0, 1.0));
+	vec3 col = mix(DAMP[soil], DRY[soil], clamp(dryness * (0.7 + 0.6 * coarse), 0.0, 1.0));
 	ALBEDO = col * tint * (0.45 + 0.7 * fine + 0.45 * specks);
 	ALBEDO *= mix(1.0, 0.5 + 0.55 * smoothstep(0.35, 0.65, specks), loose);
+	if (soil == 3) {
+		ALBEDO *= 0.55 + 0.9 * smoothstep(0.4, 0.6, specks);
+	}
 	if (kept > 0.0) {
 		ALBEDO = mix(ALBEDO, untouched(before, steep, coarse, fine, specks), smoothstep(0.35, 0.75, kept));
 		// Flat facets on old ground only; dug soil stays smooth. Sliver triangles of the voxel
