@@ -185,14 +185,23 @@ func flip_upright() -> void:
 	reset_physics_interpolation()
 
 
+## How hard a blast hits something `offset` away from it, from 1 down to 0.
+static func blast_strength(offset: Vector3, radius: float) -> float:
+	return maxf(0.0, 1.0 - offset.length() / (radius * 2.2))
+
+
+## Speed a blast adds to something it throws.
+static func blast_push(offset: Vector3, strength: float) -> Vector3:
+	return (offset.normalized() + Vector3.UP * 0.8).normalized() * 24.0 * strength
+
+
 ## Throws the vehicle without destroying it.
 func hit_by_blast(pos: Vector3, radius: float) -> void:
 	var offset := global_transform * center_of_mass - pos
-	var strength := 1.0 - offset.length() / (radius * 2.2)
+	var strength := blast_strength(offset, radius)
 	if strength <= 0.0 or freeze:
 		return
-	var push := (offset.normalized() + Vector3.UP * 0.8).normalized() * 24.0 * strength
-	apply_central_impulse(push * mass)
+	apply_central_impulse(blast_push(offset, strength) * mass)
 	angular_velocity += Vector3.UP.cross(offset.normalized()) * 2.5 * strength
 
 

@@ -48,6 +48,7 @@ func blast_at(x: float, z: float) -> void:
 
 func _run() -> void:
 	main = load("res://main.tscn").instantiate()
+	main.flying = true
 	root.add_child(main)
 	# Keep the camera on the blasts even if the mouse or keyboard is used.
 	main.set_process_unhandled_input(false)

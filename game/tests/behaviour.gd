@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -426,9 +426,7 @@ func _test_controls() -> void:
 	var cam: Camera3D = main.camera
 	var gap := cam.global_position.distance_to(d.global_position)
 	check(gap > 4.0 and gap < 26.0 and not cam.is_position_behind(d.global_position) and not main.terrain.is_solid(cam.global_position), "camera follows %.1f units away" % gap)
-	press(KEY_3, true)
-	press(KEY_3, false)
-	await ticks(2)
+	await tap(KEY_3)
 	check(d.engine.gear == 3, "key 3 selects gear 3")
 	press(KEY_W, false)
 	press(KEY_Q, false)
@@ -446,7 +444,7 @@ func _test_controls() -> void:
 	from = d.global_position
 	await ticks(60)
 	press(KEY_W, false)
-	check(not main.driving and d.global_position.distance_to(from) < 1.0, "after F, W moves the camera and not the dozer")
+	check(not main.driving and d.global_position.distance_to(from) < 1.0, "after F, W moves the player and not the dozer")
 	var panel: LimitPanel = main.limit_panel
 	var rect := panel.slider.get_global_rect()
 	check(root.get_visible_rect().encloses(panel.get_global_rect()), "limit panel is on screen at %s" % panel.get_global_rect())
@@ -812,7 +810,9 @@ func _test_loader() -> void:
 	for part: MeshInstance3D in l._model.find_children("*", "MeshInstance3D", true, false):
 		inside_out += int(outward(part.mesh.get_faces) <= 0.0)
 	check(inside_out == 0, "%d loader parts are inside out" % inside_out)
-	main.camera.global_position = l.global_position + Vector3(0, 6, 4)
+	# The player and the vehicles are put on the ground first.
+	await ticks(60)
+	await stand(l.global_position.x + 5.0, l.global_position.z)
 	press(KEY_F, true)
 	press(KEY_F, false)
 	press(KEY_E, true)
@@ -960,3 +960,184 @@ func _test_serve() -> void:
 	check(t.global_position.distance_to(stand) < 1.0, "the truck stayed put, moved %.2f" % t.global_position.distance_to(stand))
 	await settle()
 	load_ledger()
+
+
+## Stands the player on the ground at a spot.
+func stand(x: float, z: float) -> void:
+	main.player._move_to(ground(x, z))
+	await ticks(20)
+
+
+## Walks the player by setting main's keys aside. Returns the jitter: the worst step up or down in one tick.
+func walk_for(count: int, dir: Vector3, run := false) -> float:
+	var p: Player = main.player
+	var jolt := 0.0
+	for i in count:
+		p.walk = dir
+		p.running = run
+		var last := p.global_position.y
+		await physics_frame
+		jolt = maxf(jolt, absf(p.global_position.y - last))
+	p.release()
+	return jolt
+
+
+## Height of the boots over the ground.
+func above_ground() -> float:
+	var p: Player = main.player
+	return p.global_position.y - ground(p.global_position.x, p.global_position.z).y
+
+
+## The body itself: main does not pass keys on while the free camera is on.
+func _test_player() -> void:
+	var p: Player = main.player
+	main.set_flying(true)
+	var solid := p._model.find_children("*", "MeshInstance3D", true, false)
+	check(solid.size() == 5 and solid.all(func(m: MeshInstance3D): return outward(m.mesh.get_faces) > 0.0), "%d model parts face outward" % solid.size())
+	await stand(0, 30)
+	var from := p.global_position
+	await ticks(120)
+	check(p.is_on_floor() and p.global_position.distance_to(from) < 0.05, "stands still, drifted %.3f" % p.global_position.distance_to(from))
+	var jolt := await walk_for(120, Vector3.FORWARD)
+	var walked := from.z - p.global_position.z
+	check(walked > 13.0 and walked < 17.0 and jolt < 0.3 and absf(above_ground()) < 0.6, "walked %.1f in 2 s, jolt %.2f, %.2f off the ground" % [walked, jolt, above_ground()])
+	from = p.global_position
+	await walk_for(120, Vector3.BACK, true)
+	check(p.global_position.z - from.z > walked * 1.6, "ran %.1f in 2 s" % (p.global_position.z - from.z))
+	await ticks(30)
+	from = p.global_position
+	p.jump()
+	var peak := 0.0
+	for i in 90:
+		await physics_frame
+		peak = maxf(peak, p.global_position.y - from.y)
+		if i == 20:
+			p.jump()
+	check(peak > 2.0 and peak < 3.5 and p.is_on_floor(), "jumped %.1f high, once" % peak)
+
+	var target := tree_to_ram()
+	var foot: Vector3 = target[0]
+	var dir: Vector3 = target[1]
+	await stand(foot.x - dir.x * 6.0, foot.z - dir.z * 6.0)
+	await walk_for(30, dir)
+	var into: float = INF
+	for i in 60:
+		await walk_for(1, dir)
+		into = minf(into, Vector2(p.global_position.x - foot.x, p.global_position.z - foot.z).length())
+	check(into > Player.RADIUS and main.trees.standing() == Trees.COUNT, "the trunk is solid, closest %.2f" % into)
+
+	await stand(30, WorldMap.river_z(30))
+	var deep := p.wading
+	from = p.global_position
+	await walk_for(60, Vector3.BACK)
+	var waded := p.global_position.z - from.z
+	await walk_for(400, Vector3.BACK)
+	check(deep > 2.5 and waded < 5.0 and p.wading == 0.0, "waded %.1f in 1 s through %.1f deep water and climbed out" % [waded, deep])
+
+	await stand(Player.EDGE - 4.0, 0)
+	await walk_for(90, Vector3.RIGHT, true)
+	check(p.global_position.x > Player.EDGE - 1.0 and p.global_position.x <= Player.EDGE + 0.1, "kept inside the arena at x %.1f" % p.global_position.x)
+	p.global_position = Vector3(0, -40, 0)
+	await ticks(30)
+	check(Vector2(p.global_position.x, p.global_position.z).distance_to(WorldMap.PLAYER_START) < 1.0 and absf(above_ground()) < 0.6, "a fall out of the world ends at the start")
+
+	# Thrown by a blast, then out of the crater on foot.
+	await stand(5, 0)
+	main.blast(ground(0, 0))
+	check(p.is_down(), "a blast knocks the player down")
+	var high := 0.0
+	from = p.global_position
+	for i in 240:
+		await physics_frame
+		high = maxf(high, p.global_position.y - from.y)
+	check(high > 2.0 and not p.is_down(), "thrown %.1f up, back on their feet" % high)
+	await settle()
+	for dir_out: Vector3 in [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT]:
+		await stand(0, 0)
+		await walk_for(300, dir_out)
+		check(p.global_position.dot(dir_out) > 12.0, "climbed out of the crater, %.1f away" % p.global_position.dot(dir_out))
+
+	# Standing next to a blast's fallout, and buried on purpose.
+	await stand(20, 0)
+	main.blast(ground(0, -2))
+	var sunk := INF
+	for i in 400:
+		await walk_for(1, Vector3.LEFT if i % 120 < 60 else Vector3.RIGHT)
+		sunk = minf(sunk, main.terrain.distance_at(p.global_position + Vector3.UP * 1.5))
+	await settle()
+	check(sunk > -0.5, "never stuck in fallen dirt, deepest %.2f" % sunk)
+	await stand(-20, 20)
+	from = p.global_position
+	main.terrain.deposit(from, Vector3.UP, 3.0)
+	await ticks(60)
+	check(p.global_position.y > from.y + 1.5 and absf(above_ground()) < 0.8, "burying lifts the player %.1f" % (p.global_position.y - from.y))
+	from = p.global_position
+	await walk_for(60, Vector3.BACK)
+	check(p.global_position.distance_to(from) > 5.0, "and leaves them free to walk")
+
+
+## Keys, camera and vehicles.
+func _test_onfoot() -> void:
+	var p: Player = main.player
+	await ticks(60)
+	check(not main.driving and not main.flying and p.vehicle_in_reach(main.vehicles) == main.dozer, "starts on foot with the dozer in reach")
+	for v: Vehicle in main.vehicles:
+		await stand(v.global_position.x + 5.0, v.global_position.z)
+		await tap(KEY_F)
+		await ticks(5)
+		check(main.driving and main.vehicle == v and p.in_vehicle(), "F gets into the %s" % v.get_script().get_global_name())
+		main.blast(v.global_position + Vector3(0, -1, 9))
+		await ticks(200)
+		check(not p.is_down(), "blasts do not reach the player inside")
+		v.flip_upright()
+		await ticks(60)
+		await tap(KEY_F)
+		await ticks(20)
+		var gap := INF
+		for part in v.outlines:
+			gap = minf(gap, Vehicle.gap(part, v.to_local(p.global_position)))
+		check(not main.driving and p.visible and gap > 0.3 and gap < Player.REACH and above_ground() < 1.0, "F gets out, %.1f beside it" % gap)
+	await settle()
+	await stand(-20, 30)
+	await tap(KEY_F)
+	await ticks(5)
+	check(not main.driving, "F does nothing far from a vehicle")
+	main._orbit.x = PI / 2.0
+	await ticks(5)
+	var from := p.global_position
+	press(KEY_W, true)
+	await ticks(60)
+	press(KEY_W, false)
+	check(p.global_position.x < from.x - 5.0 and absf(p.global_position.z - from.z) < 1.5, "W walks where the camera looks")
+	var cam: Camera3D = main.camera
+	check(cam.global_position.distance_to(p.global_position) < 18.0 and not cam.is_position_behind(p.global_position), "camera follows %.1f away" % cam.global_position.distance_to(p.global_position))
+	await ticks(20)
+	from = p.global_position
+	main.place_dynamite(ground(20, -20))
+	await tap(KEY_SPACE)
+	await ticks(15)
+	check(p.global_position.y > from.y + 1.0 and main._sticks.get_child_count() == 1, "Space jumps and leaves the dynamite alone")
+	await tap(KEY_B)
+	await ticks(5)
+	check(main._sticks.get_child_count() == 0 and main.clods.launched > 0, "B detonates")
+	await ticks(60)
+	await tap(KEY_V)
+	await ticks(5)
+	from = p.global_position
+	var eye := cam.global_position
+	press(KEY_W, true)
+	await ticks(60)
+	press(KEY_W, false)
+	check(main.flying and p.global_position.distance_to(from) < 0.2 and cam.global_position.distance_to(eye) > 5.0, "V flies the camera and leaves the player")
+	await tap(KEY_V)
+	await ticks(5)
+	check(not main.flying and cam.global_position.distance_to(p.global_position) < 18.0, "V again returns to the player")
+	await settle()
+
+
+## Keys are handled once per drawn frame, which can take many ticks on a busy machine.
+func tap(key: Key) -> void:
+	press(key, true)
+	press(key, false)
+	for i in 2:
+		await process_frame

@@ -30,6 +30,8 @@ const FORD_HALF := 7.0
 const DOZER_START := Vector2(18, 16)
 const TRUCK_START := Vector2(30, 24)
 const LOADER_START := Vector2(30, 10)
+## Behind the dozer, close enough to get in and inside the ground kept clear of shrubs around it.
+const PLAYER_START := Vector2(13.5, 23)
 
 static var _noise := _make_noise()
 

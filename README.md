@@ -23,12 +23,15 @@ Clod limits: `[dirt]` in `game/project.godot`. Mac 1200, Linux 500 (Linux is unt
 Measure a machine, headless: `<godot> --headless --path game -s tests/ramp.gd -- 2000`
 Cost of one blast, headless: `<godot> --headless --path game -s tests/blast_cost.gd`
 
-Dozer: F gets in or out of the nearest vehicle, WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
+On foot: WASD walks, Shift runs, Space jumps, and walking into a wall of dirt climbs it. Blasts knock you down but never
+hurt. B detonates the dynamite. V switches to a free camera and back. The body is in `player.gd`, its looks in `player_model.gd`.
+
+Dozer: F gets in when you stand next to a vehicle, and out again. WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
 level spreads, raised only pushes. The blade turns terrain into clods, so it needs free clods to dig.
 Gears are 1 (slow, strong), 2 and 3 (fast, weak). Too much dirt for the gear stalls the engine; G restarts it.
 Slabs and lumps crumble while they are pushed.
 
-Dump truck: F gets into the nearest vehicle, WASD drives and steers like a car. Clods that fall into the
+Dump truck: WASD drives and steers like a car. Clods that fall into the
 bed stay there: push dirt off a ledge with the dozer, or blast next to it. On flat ground, back up to a
 pile and hold E to load from behind. Hold Q to tip the load out. `vehicle.gd` holds what all vehicles share.
 

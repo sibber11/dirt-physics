@@ -6,6 +6,10 @@ const CLODS_PER_BLAST := 400
 const BLAST_SPEED := 27.0
 const START_HEIGHT := 14.0
 const CHASE_DISTANCE := 19.0
+const CHASE_HEIGHT := 5.0
+const WALK_DISTANCE := 11.0
+## Above the head, so the crosshair looks past the player.
+const WALK_HEIGHT := 4.6
 
 var terrain := DirtTerrain.new()
 var clods := ClodPool.new()
@@ -16,12 +20,15 @@ var loader := Loader.new()
 var vehicles: Array[Vehicle] = [dozer, truck, loader]
 ## The one being driven, or driven last.
 var vehicle: Vehicle = dozer
+var player := Player.new()
 var trees := Trees.new()
 var grass := Grass.new()
 var shrubs := Shrubs.new()
 var limit_panel := LimitPanel.new()
 var driving := false
-## Chase camera angles, relative to where the vehicle points.
+## The free camera is on. The player stands still meanwhile.
+var flying := false
+## Chase camera angles: relative to where the vehicle points, or to north on foot.
 var _orbit := Vector2(0.0, -0.35)
 var _heading := 0.0
 var _sticks := Node3D.new()
@@ -77,6 +84,8 @@ func _build_world() -> void:
 	loader.setup(terrain, clods, _parked(WorldMap.LOADER_START))
 	for each in vehicles:
 		add_child(each)
+	player.setup(terrain, _parked(WorldMap.PLAYER_START))
+	add_child(player)
 	trees.setup(terrain, vehicles)
 	add_child(trees)
 	grass.setup(terrain)
@@ -142,6 +151,7 @@ func blast(pos: Vector3) -> void:
 		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3))
 	for each in vehicles:
 		each.hit_by_blast(pos, CRATER_RADIUS)
+	player.hit_by_blast(pos, CRATER_RADIUS)
 	trees.hit_by_blast(pos, CRATER_RADIUS)
 	_flash(pos)
 	for stick: Dynamite in _sticks.get_children():
@@ -216,11 +226,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion and captured:
 		var turn: Vector2 = event.relative * -0.0025
-		if driving:
-			_orbit = Vector2(_orbit.x + turn.x, clampf(_orbit.y + turn.y, -1.4, 0.3))
-		else:
+		if flying:
 			camera.rotation.y += turn.x
 			camera.rotation.x = clampf(camera.rotation.x + turn.y, -1.55, 1.55)
+		else:
+			_orbit = Vector2(_orbit.x + turn.x, clampf(_orbit.y + turn.y, -1.4, 0.3))
 	elif event is InputEventMouseButton and event.pressed:
 		if not captured:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -234,7 +244,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			blast(hit.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
-			KEY_SPACE: detonate_all()
+			KEY_SPACE:
+				if not flying:
+					player.jump()
+			KEY_B: detonate_all()
+			KEY_V: set_flying(not flying)
 			KEY_T: stress_test()
 			KEY_F: set_driving(not driving)
 			KEY_X: vehicle.flip_upright()
@@ -246,17 +260,38 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-## Gets into the nearest vehicle, or out of it.
+## Gets into the vehicle within the player's reach, or out of it.
 func set_driving(on: bool) -> void:
-	driving = on
-	vehicle.release()
+	if on == driving or flying:
+		return
 	if on:
-		var eye := camera.global_position
-		for each in vehicles:
-			if eye.distance_to(each.global_position) < eye.distance_to(vehicle.global_position):
-				vehicle = each
+		var near := player.vehicle_in_reach(vehicles)
+		if near == null:
+			return
+		vehicle = near
+		player.get_in()
 		_orbit = Vector2(0.0, -0.35)
 		_heading = _vehicle_heading()
+	else:
+		player.get_out(vehicle)
+		_look_from_camera()
+	vehicle.release()
+	driving = on
+
+
+## Switches between the player and the free camera. Not while driving.
+func set_flying(on: bool) -> void:
+	if driving:
+		return
+	flying = on
+	player.release()
+	if not on:
+		_look_from_camera()
+
+
+## Keeps looking the same way when the camera returns to the player.
+func _look_from_camera() -> void:
+	_orbit = Vector2(camera.rotation.y, clampf(camera.rotation.x, -1.4, 0.3))
 
 
 func _vehicle_heading() -> float:
@@ -267,11 +302,15 @@ func _vehicle_heading() -> float:
 
 func _chase(delta: float) -> void:
 	_heading = lerp_angle(_heading, _vehicle_heading(), 1.0 - exp(-4.0 * delta))
-	var focus := vehicle.get_global_transform_interpolated().origin + Vector3.UP * 5.0
-	camera.basis = Basis.from_euler(Vector3(_orbit.y, _heading + _orbit.x, 0.0))
-	var spot := focus + camera.basis.z * CHASE_DISTANCE
+	_follow(vehicle, CHASE_HEIGHT, CHASE_DISTANCE, _heading)
+
+
+func _follow(target: Node3D, height: float, distance: float, heading: float) -> void:
+	var focus := target.get_global_transform_interpolated().origin + Vector3.UP * height
+	camera.basis = Basis.from_euler(Vector3(_orbit.y, heading + _orbit.x, 0.0))
+	var spot := focus + camera.basis.z * distance
 	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(focus, spot, DirtTerrain.LAYER))
-	# Stay in front of any hill between the camera and the vehicle.
+	# Stay in front of any hill between the camera and the target.
 	camera.position = hit.position.lerp(focus, 0.08) if not hit.is_empty() else spot
 
 
@@ -285,6 +324,10 @@ func _process(delta: float) -> void:
 		vehicle.lift = move.y
 		vehicle.tipping = Input.is_physical_key_pressed(KEY_C)
 		_chase(delta)
+	elif not flying:
+		player.walk = Vector3(move.x, 0, move.z).rotated(Vector3.UP, _orbit.x).limit_length()
+		player.running = Input.is_physical_key_pressed(KEY_SHIFT)
+		_follow(player, WALK_HEIGHT, WALK_DISTANCE, 0.0)
 	else:
 		var speed := 60.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 25.0
 		camera.position += camera.basis * move * speed * delta
@@ -295,9 +338,17 @@ func _process(delta: float) -> void:
 		_worst_shown = _worst_ms
 		_worst_ms = 0.0
 		_worst_timer = 0.0
-	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d / %d   merge queue %d   merged %d   broken %d\n\nClick to capture mouse   WASD QE move, Shift fast   LMB place dynamite   Space detonate\nRMB instant blast   T ten blasts   R reset   Esc free mouse   F %s%s" % [
+	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d / %d   merge queue %d   merged %d   broken %d\n\nClick to capture mouse   LMB place dynamite   B detonate   RMB instant blast\nT ten blasts   R reset   Esc free mouse\n%s" % [
 		Engine.get_frames_per_second(), _worst_shown,
 		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
 		clods.live.size(), clods.capacity, clods.queue_size(), clods.merged, clods.split,
-		"get out" if driving else "drive the nearest vehicle",
-		"\n%s\n%s" % [vehicle.help(), vehicle.status()] if driving else ""]
+		_controls_text()]
+
+
+func _controls_text() -> String:
+	if driving:
+		return "F get out\n%s\n%s" % [vehicle.help(), vehicle.status()]
+	if flying:
+		return "WASD QE move   Shift fast   V back to the player"
+	var text := "WASD walk   Shift run   Space jump   V free camera"
+	return text + ("\nF get in" if player.vehicle_in_reach(vehicles) != null else "")
