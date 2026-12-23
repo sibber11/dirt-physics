@@ -9,6 +9,9 @@ const RESPONSE := 12.0
 const REACH := 0.35
 ## Share of the speed the driver asks for that presses against a bank.
 const SHOVE := 0.6
+const POURS_PER_TICK := 7
+## Room a full heap must have again before it takes more ground.
+const REFILL := 0.4
 ## Slowdown per unit of water over the tracks. It levels off, so deep water never stops a vehicle.
 const WADING_DRAG := 0.67
 ## Dirt here is radius cubed, as in ClodPool, so a sphere's volume is this many times larger.
@@ -23,6 +26,14 @@ var lift := 0.0
 var tipping := false
 ## Dirt that holds the vehicle back: carried, or pushed in front of the blade.
 var load_dirt := 0.0
+## The load of a vehicle that carries dirt.
+var heap: DirtHeap
+## A full heap only takes chunks this far in from its front edge.
+var heap_depth := 0.0
+## Dirt per second on its way in that is given up as missed.
+var expect_loss := 0.8
+var _expected := 0.0
+var _full := false
 ## Dirt, as radius cubed, that the vehicle can carry.
 var capacity := 0.0
 ## Dirt taken straight from the ground, and dirt dropped again as clods.
@@ -51,6 +62,9 @@ func setup(terrain: DirtTerrain, clods: ClodPool, start: Vector3) -> void:
 	_clods = clods
 	_start = start
 	position = start
+	if heap != null:
+		heap.setup(clods)
+		add_child(heap)
 
 
 func _init() -> void:
@@ -119,9 +133,22 @@ func room() -> float:
 	return maxf(0.0, capacity - load_dirt)
 
 
-## Picks up loose clods inside a box, given in the space of `frame`.
-func _collect(frame: Transform3D, box: AABB) -> void:
-	load_dirt += _clods.collect(frame, box, room())
+## Lets loose clods land in the heap, and dirt that runs over its edge fall out as chunks.
+## While `shaken`, the heap slides out over its lowest edge.
+func _work_heap(frame: Transform3D, box: AABB, shaken: bool, delta: float) -> void:
+	if not shaken:
+		var landed := heap.board(frame, box, linear_velocity, heap_depth if _full else 0.0)
+		_expected = maxf(0.0, _expected - landed - expect_loss * delta)
+	dumped += heap.step(frame, linear_velocity, _gravity, delta, shaken)
+	dumped += heap.pour(POURS_PER_TICK, frame, linear_velocity)
+	load_dirt = heap.dirt + heap.falling
+	# A little dirt always trickles off a full heap; that must not start the digging again.
+	_full = room() < (REFILL if _full else 0.05)
+
+
+## Whether there is room for more dirt than what is already on its way in.
+func _wants_dirt() -> bool:
+	return not _full and room() - _expected > 0.0
 
 
 ## Cuts a box out of the ground and returns its dirt. Slivers left hanging are cleared a bit later.
@@ -132,18 +159,12 @@ func _cut(frame: Transform3D, half: Vector3) -> float:
 	return dirt
 
 
-## Moves a box of ground into the load.
-func _take_ground(frame: Transform3D, half: Vector3) -> void:
+## Breaks a box of ground and returns its dirt, which is now on its way into the heap.
+func _take_ground(frame: Transform3D, half: Vector3) -> float:
 	var dirt := _cut(frame, half)
-	load_dirt += dirt
+	_expected += dirt
 	dug += dirt
-
-
-## Drops up to `dirt` of the load as one clod.
-func _spill(dirt: float, spot: Vector3, velocity: Vector3) -> void:
-	var used := _clods.spill(dirt, _terrain.surface_above(spot), velocity)
-	load_dirt = maxf(0.0, load_dirt - used)
-	dumped += used
+	return dirt
 
 
 ## Where the machine digs.

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -422,6 +422,54 @@ func _test_landing() -> void:
 	check(main.breaker.broken > before and main.breaker.broken - before < 60, "big blast chunks break the ground without a chain reaction")
 
 
+## The load has to look like dirt: chunks first, then an uneven heap that holds what they carried.
+func _test_heap() -> void:
+	var l: Loader = main.loader
+	await place(l, 0, 30, Vector3.FORWARD)
+	await lift_bucket(Loader.LOWERED)
+	await drive_until(func(): return l.load_dirt > 0.8, 10.0, l)
+	check(l.heap.riders.size() > 20 and l.heap.merged_dirt() < l.load_dirt * 0.7, "%d chunks lie in the bucket before they merge" % l.heap.riders.size())
+	check(l.heap.riders.all(func(r: DirtHeap.Rider) -> bool: return r.clod.radius <= ClodPool.CHUNK_RADIUS), "all chunks are small")
+	await drive_until(func(): return l._full, 10.0, l)
+	await lift_bucket(3.0)
+	await settle()
+	check_heap(l, "bucket")
+	var t: DumpTruck = main.truck
+	await place(t, 0, 0, Vector3.FORWARD)
+	t.lift = 1.0
+	await ticks(150)
+	check(t.heap.riders.size() > 20, "%d chunks lie in the bed" % t.heap.riders.size())
+	for i in 900:
+		if t.room() <= 0.1:
+			break
+		await physics_frame
+	t.lift = 0.0
+	await settle()
+	check_heap(t, "bed")
+	var full := t.load_dirt
+	t.lift = -1.0
+	var hidden := 0.0
+	var steps := 0
+	while t.load_dirt > 0.0 and steps < 900:
+		await physics_frame
+		steps += 1
+		hidden = maxf(hidden, t.heap.falling)
+	t.lift = 0.0
+	check(t.load_dirt == 0.0 and t.heap.highest() == 0.0, "tipped %.1f out in %.1f s, bed empty" % [full, steps / 60.0])
+	check(hidden < 0.6, "at most %.2f dirt was gone from the heap before its chunks fell" % hidden)
+	await settle()
+	load_ledger()
+
+
+func check_heap(v: Vehicle, where: String) -> void:
+	var heap: DirtHeap = v.heap
+	check(heap.riders.is_empty() and absf(heap.merged_dirt() + heap.falling - v.load_dirt) < 0.01 * v.load_dirt, "heap in the %s shows %.2f of %.2f dirt" % [where, heap.merged_dirt(), v.load_dirt])
+	var low := INF
+	for height in heap._heights:
+		low = minf(low, height)
+	check(heap.highest() - low > 0.5, "heap in the %s is uneven: %.2f to %.2f high" % [where, low, heap.highest()])
+
+
 func _test_fill() -> void:
 	var d: Dozer = main.dozer
 	main.blast(ground(0, 0))
@@ -517,7 +565,8 @@ func _test_starved() -> void:
 	await ticks(60)
 	d.throttle = 0.0
 	await settle()
-	check(d.spoil < 0.01 and absf(main.clods.dirt_returned - d.cut_dirt) < 0.02 * d.cut_dirt, "cut %.1f dirt, returned %.1f" % [d.cut_dirt, main.clods.dirt_returned])
+	var loose: float = d.cut_dirt + main.breaker.dirt_broken
+	check(d.spoil < 0.01 and absf(main.clods.dirt_returned - loose) < 0.02 * loose, "cut %.1f dirt, hull broke %.2f, returned %.1f" % [d.cut_dirt, main.breaker.dirt_broken, main.clods.dirt_returned])
 
 
 func press(key: Key, down: bool) -> void:
@@ -817,10 +866,10 @@ func _test_shrubs() -> void:
 
 ## Dirt taken by the truck and the loader is either still in them or was dropped again.
 func load_ledger() -> void:
+	# Dug ground breaks into chunks, which are collected like any others.
 	var taken: float = main.clods.dirt_collected
 	var left := 0.0
 	for v: Vehicle in [main.truck, main.loader]:
-		taken += v.dug
 		left += v.dumped + v.load_dirt
 	check(absf(taken - left) < 0.001 * maxf(1.0, taken), "took %.1f dirt; dumped or still carried %.1f" % [taken, left])
 
@@ -879,6 +928,8 @@ func _test_truck() -> void:
 	await drive_until(func(): return main.trees.standing() < trees, 5.0, t)
 	check(main.trees.standing() < trees, "rams a tree")
 	t.release()
+	# The tree breaks the ground when it lands.
+	await ticks(180)
 	await settle()
 
 
@@ -892,7 +943,7 @@ func _test_haul() -> void:
 		time += 1.0 / 60.0
 	t.lift = 0.0
 	check(t.load_dirt > DumpTruck.CAPACITY - 0.2 and t.load_dirt < DumpTruck.CAPACITY + 1.0, "loaded %.1f from the ground in %.1f s" % [t.load_dirt, time])
-	check(t.tip == 0.0 and main.clods.launched == 0, "loading keeps the bed down")
+	check(t.tip == 0.0 and main.clods.launched > 300, "loaded with %d chunks, bed down" % main.clods.launched)
 	t.engine.shift(3)
 	await drive_until(func(): return t.global_position.z < -8.0, 10.0, t)
 	check(t.forward_speed() < 11.0 and not t.engine.stalled, "full truck does %.1f in third gear" % t.forward_speed())
@@ -1028,7 +1079,7 @@ func _test_scoop() -> void:
 	var from := l.global_position
 	await drive_until(func(): return false, 2.0, l)
 	check(l.dug == dug and l.global_position.distance_to(from) > 6.0, "a full bucket stops digging")
-	check(l.load_dirt <= Loader.CAPACITY + 0.01, "load is %.2f of %.0f" % [l.load_dirt, Loader.CAPACITY])
+	check(l.load_dirt <= Loader.CAPACITY * 1.2, "heaped load is %.2f of %.0f" % [l.load_dirt, Loader.CAPACITY])
 	await lift_bucket(2.0)
 	await settle()
 	l.tipping = true
@@ -1061,6 +1112,22 @@ func follow_lane(lane: float, done: Callable) -> void:
 	l.steer = 0.0
 
 
+## A ridge between the tracks lifts the belly, so the tracks lose their grip until it is ground away.
+func _test_hung() -> void:
+	var x := -20.0
+	for v: Vehicle in [main.loader, main.truck, main.dozer]:
+		await place(v, x, 20, Vector3.FORWARD)
+		x += 20.0
+		var pos := v.global_position
+		for along in range(-3, 4):
+			for up in [0.2, 0.7, 1.2]:
+				main.terrain.deposit(pos + Vector3(0, up, along), Vector3.UP, 0.6)
+		await ticks(90)
+		var time: float = await drive_until(func(): return v.global_position.distance_to(pos) > 8.0, 15.0, v)
+		check(time < 6.0, "%s drove off a ridge under its belly in %.1f s" % [v.get_script().get_global_name(), time])
+	await settle()
+
+
 ## The loader fills the truck on level ground, from the side. The driver need not stop at an
 ## exact spot: each trip stops at another distance and up to 1 unit off the middle of the bed.
 func _test_serve() -> void:
@@ -1091,7 +1158,8 @@ func _test_serve() -> void:
 		await ticks(120)
 		l.throttle = 0.0
 		beds.append(snappedf(t.load_dirt, 0.1))
-	check(beds[-1] > DumpTruck.CAPACITY * 0.85, "truck bed after each trip: %s of %.0f" % [beds, DumpTruck.CAPACITY])
+	# Some chunks spill on every trip.
+	check(beds[-1] > DumpTruck.CAPACITY * 0.8, "truck bed after each trip: %s of %.0f" % [beds, DumpTruck.CAPACITY])
 	check(t.global_position.distance_to(stand) < 1.0, "the truck stayed put, moved %.2f" % t.global_position.distance_to(stand))
 	await settle()
 	load_ledger()

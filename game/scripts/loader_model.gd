@@ -16,7 +16,6 @@ var tracks: Tracks
 var _arms := Node3D.new()
 ## Its origin is the back of the bucket's floor, where the arms hold it.
 var _bucket := Node3D.new()
-var _heap: MeshInstance3D
 var _poly := LowPoly.new()
 
 
@@ -26,11 +25,10 @@ func _init() -> void:
 	_poly.add(self, _body)
 	_poly.add(_arms, _arm_pair)
 	_poly.add(_bucket, _shell)
-	_heap = _poly.add(_bucket, _load)
 	_arms.position = Vector3(0, PIVOT.x, PIVOT.y)
 	add_child(_arms)
 	add_child(_bucket)
-	pose(1.2, 0.0, 0.0)
+	pose(1.2, 0.0)
 
 
 ## Angle of the arms that brings the bucket to a height.
@@ -43,12 +41,10 @@ static func bucket_at(height: float, tilt: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.RIGHT, -tilt), Vector3(0, height, PIVOT.y - ARM * cos(_arm_angle(height))))
 
 
-## Shows the bucket's height, its angle, and how full it is from 0 to 1.
-func pose(height: float, tilt: float, fill: float) -> void:
+## Shows the bucket's height and its angle.
+func pose(height: float, tilt: float) -> void:
 	_arms.rotation.x = _arm_angle(height)
 	_bucket.transform = bucket_at(height, tilt)
-	_heap.visible = fill > 0.01
-	_heap.scale.y = clampf(fill, 0.05, 1.2)
 
 
 func _body() -> void:
@@ -89,8 +85,3 @@ func _shell() -> void:
 		_poly.prism([Vector2(0.1, 0.0), Vector2(-DEPTH, 0.0), Vector2(-DEPTH + 0.1, 0.3), Vector2(-0.5, 1.65), Vector2(0.1, 1.2)], side * WIDTH / 2.0, 0.16, BLUE)
 	for i in 7:
 		_poly.box(Vector3((i - 3) * 0.95, 0.08, -DEPTH - 0.15), Vector3(0.28, 0.14, 0.5), LowPoly.STEEL)
-
-
-## A heaped load. It is squashed to show less.
-func _load() -> void:
-	_poly.prism([Vector2(-0.12, 0.1), Vector2(-DEPTH + 0.1, 0.1), Vector2(-DEPTH + 0.2, 0.45), Vector2(-1.1, 1.75), Vector2(-0.6, 1.95), Vector2(-0.15, 1.3)], 0.0, WIDTH - 0.3, LowPoly.SOIL)

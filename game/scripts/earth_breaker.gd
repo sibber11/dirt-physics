@@ -12,6 +12,11 @@ const WIDE_ON_BANK := 5.0
 const WIDE_ON_FLOOR := 20.0
 ## Ground flatter than this is floor.
 const FLOOR := 0.7
+## A vehicle that hangs on its belly and gets forward slower than this while driving grinds the
+## crest under it away. It may rock faster than that.
+const HUNG_UP := 1.0
+## Ticks it must be stuck first, so setting off or changing direction grinds nothing.
+const HUNG_TICKS := 30
 ## A hit at a flatter angle than this (sine) skids over the ground instead of breaking it.
 const SKID := 0.5
 ## Half size of the hole at STRENGTH and at its largest. A voxel is 1 wide, so smaller holes would not show.
@@ -35,8 +40,11 @@ class Watched:
 	var velocity := Vector3.ZERO
 	var spin := Vector3.ZERO
 	var ready_at := 0
+	## Ticks a vehicle has been driving without getting anywhere.
+	var stuck := 0
 
 var broken := 0
+var dirt_broken := 0.0
 var _terrain: DirtTerrain
 var _clods: ClodPool
 var _watched: Array[Watched] = []
@@ -68,6 +76,8 @@ func _physics_process(_delta: float) -> void:
 		if not is_instance_valid(entry.body) or entry.body.is_queued_for_deletion():
 			_watched.remove_at(i)
 			continue
+		if entry.body is Vehicle:
+			entry.stuck = entry.stuck + 1 if _gets_nowhere(entry.body as Vehicle) else 0
 		if not entry.body.freeze and _tick >= entry.ready_at:
 			_check(entry)
 		entry.velocity = entry.body.linear_velocity
@@ -88,6 +98,8 @@ func _check(entry: Watched) -> void:
 	var center := body.global_transform * body.center_of_mass
 	var turning := body.get_inverse_inertia_tensor()
 	var hits: Array[Vector3] = []
+	# Tracks and wheels carry a vehicle without contacts, so floor that touches it is under its belly.
+	var hung := entry.stuck > HUNG_TICKS
 	for i in count:
 		if hits.size() >= HOLES_PER_HIT:
 			break
@@ -95,6 +107,10 @@ func _check(entry: Watched) -> void:
 			continue
 		var pos := state.get_contact_local_position(i)
 		var normal := state.get_contact_local_normal(i)
+		if hung and normal.y > FLOOR:
+			if strike(pos, normal, STRENGTH, Vector3.ZERO):
+				hits.append(pos)
+			continue
 		var arm := pos - center
 		var point_velocity := velocity + entry.spin.cross(arm)
 		var speed := -point_velocity.dot(normal)
@@ -109,6 +125,10 @@ func _check(entry: Watched) -> void:
 			hits.append(pos)
 	if not hits.is_empty():
 		entry.ready_at = _tick + REST
+
+
+func _gets_nowhere(vehicle: Vehicle) -> bool:
+	return vehicle.throttle != 0.0 and vehicle.global_basis.y.y >= 0.5 and absf(vehicle.forward_speed()) < HUNG_UP
 
 
 ## Breaks the ground at a point if the hit is hard enough. `normal` points out of the ground.
@@ -127,6 +147,7 @@ func strike(pos: Vector3, normal: Vector3, energy: float, velocity: Vector3) -> 
 		return false
 	_holes_left -= 1
 	broken += 1
+	dirt_broken += dirt
 	_clods.loosen(dirt, frame, half, velocity.slide(normal) * CARRY + normal * 2.0)
 	if _untidy.all(func(due: Array) -> bool: return due[1].distance_to(pos) > TIDY_GAP):
 		_untidy.append([_tick + TIDY_AFTER, pos])

@@ -151,11 +151,29 @@ static func _find_crumbs(buffer: VoxelBuffer, size: int) -> Array[Vector3i]:
 
 
 ## Adds a clod's worth of dirt as a low mound: the cap of a larger, sunken sphere.
-## These ratios give the cap about the same volume as a ball of the clod's radius.
-func deposit(ground: Vector3, normal: Vector3, clod_radius: float) -> void:
+## These ratios give the cap about the same volume as a ball of the clod's radius on flat ground,
+## and more on top of a pile. Returns the volume it really added.
+func deposit(ground: Vector3, normal: Vector3, clod_radius: float) -> float:
+	var center := ground - normal * clod_radius * 0.7
+	var before := _volume_around(center, clod_radius * 1.7)
 	tool.mode = VoxelTool.MODE_ADD
-	tool.do_sphere(ground - normal * clod_radius * 0.7, clod_radius * 1.7)
+	tool.do_sphere(center, clod_radius * 1.7)
 	changed.emit(ground, clod_radius * 1.55)
+	return _volume_around(center, clod_radius * 1.7) - before
+
+
+func _volume_around(center: Vector3, radius: float) -> float:
+	var from := Vector3i((center - Vector3.ONE * (radius + 0.5)).floor())
+	var size := Vector3i((center + Vector3.ONE * (radius + 0.5)).ceil()) - from + Vector3i.ONE
+	var buffer := VoxelBuffer.new()
+	buffer.create(size.x, size.y, size.z)
+	tool.copy(from, buffer, 1 << VoxelBuffer.CHANNEL_SDF, false)
+	var total := 0.0
+	for y in size.y:
+		for z in size.z:
+			for x in size.x:
+				total += filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF))
+	return total
 
 
 ## Signed distance blended between the eight voxels around a point. Negative is dirt.

@@ -12,7 +12,6 @@ const STEER_ANGLE := 0.45
 
 ## Tips around its hinge at the back.
 var _bed := Node3D.new()
-var _heap: MeshInstance3D
 ## Front wheels first.
 var _wheels: Array[MeshInstance3D] = []
 var _poly := LowPoly.new()
@@ -23,7 +22,6 @@ var _turned := 0.0
 func _init() -> void:
 	_poly.add(self, _body)
 	_poly.add(_bed, _box)
-	_heap = _poly.add(_bed, _load)
 	_bed.position = HINGE
 	add_child(_bed)
 	for z in WHEELS_Z:
@@ -31,14 +29,12 @@ func _init() -> void:
 			var instance := _poly.add(self, _wheel)
 			instance.position = Vector3(side * WHEEL_X, WHEEL, z)
 			_wheels.append(instance)
-	pose(0.0, 0.0, 0.0)
+	pose(0.0, 0.0)
 
 
-## Shows the bed angle, how full it is from 0 to 1, and the steering.
-func pose(tip: float, fill: float, steer: float) -> void:
+## Shows the bed angle and the steering.
+func pose(tip: float, steer: float) -> void:
 	_bed.rotation.x = tip
-	_heap.visible = fill > 0.01
-	_heap.scale.y = maxf(0.05, minf(fill, 1.0))
 	_turned = lerpf(_turned, -steer * STEER_ANGLE, 0.15)
 
 
@@ -80,21 +76,6 @@ func _box() -> void:
 			_poly.box(Vector3(side * 2.54, 0.9, -5.4 + i * 1.7), Vector3(0.14, 1.5, 0.25), DARK_ORANGE)
 	_poly.box(Vector3(0, 1.1, -5.75), Vector3(4.9, 1.9, 0.18), ORANGE)
 	_poly.box(Vector3(0, 0.8, 0.15), Vector3(4.7, 1.3, 0.14), DARK_ORANGE)
-
-
-## A full heap. It is squashed to show less.
-func _load() -> void:
-	_poly.tint(LowPoly.SOIL)
-	var low := [Vector3(-2.3, 0.2, -5.6), Vector3(2.3, 0.2, -5.6), Vector3(2.3, 0.2, 0.05), Vector3(-2.3, 0.2, 0.05)]
-	var rim := low.map(func(p: Vector3): return Vector3(p.x, 1.5, p.z))
-	var top := [Vector3(-0.9, 2.5, -4.0), Vector3(0.8, 2.7, -3.8), Vector3(0.7, 2.45, -1.6), Vector3(-0.8, 2.6, -1.5)]
-	for i in 4:
-		var next := (i + 1) % 4
-		_poly.face([low[i], low[next], rim[next], rim[i]])
-		_poly.tint(LowPoly.SOIL.lightened(0.05 * i))
-		_poly.face([rim[i], rim[next], top[i]])
-		_poly.face([rim[next], top[next], top[i]])
-	_poly.face(top)
 
 
 func _wheel() -> void:

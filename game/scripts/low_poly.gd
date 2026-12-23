@@ -7,7 +7,6 @@ const STEEL := Color(0.42, 0.43, 0.45)
 const BLACK := Color(0.07, 0.07, 0.08)
 const GLASS := Color(0.2, 0.36, 0.44)
 const LAMP := Color(1.0, 0.95, 0.75)
-const SOIL := Color(0.33, 0.25, 0.18)
 
 var material := StandardMaterial3D.new()
 var _st: SurfaceTool

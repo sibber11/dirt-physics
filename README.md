@@ -19,7 +19,7 @@ Tests, headless: `game/tests/run_all.sh /full/path/to/godot`
 
 Frame times, opens a window for about 35 s: `<godot> --path game -s tests/bench.gd`
 
-Clod limits: `[dirt]` in `game/project.godot`. Mac 1500, Linux 500 (Linux is untested).
+Clod limits: `[dirt]` in `game/project.godot`. Mac 2500, Linux 1000 (Linux is untested).
 Measure a machine, headless: `<godot> --headless --path game -s tests/ramp.gd -- 2000`
 Cost of one blast, headless: `<godot> --headless --path game -s tests/blast_cost.gd`
 
@@ -41,8 +41,12 @@ pile and hold E to load from behind. Hold Q to tip the load out. `vehicle.gd` ho
 
 Loader: the blue machine on tracks fills the truck on flat ground. Q lowers the bucket, and driving forward
 fills it from the ground or from loose clods. Hold E to raise it all the way, drive up to the side of the
-truck's bed until almost touching, and hold C to tip it out. Three buckets fill the truck.
+truck's bed until almost touching, and hold C to tip it out. Three buckets nearly fill the truck.
 `crawler.gd` holds what it shares with the dozer.
+
+Loads: ground breaks into small chunks that land in the bucket or bed, lie there for a moment and sink into the heap.
+The heap slumps, runs over the walls when it is too high, and breaks into chunks again when tipped.
+`dirt_heap.gd` does this for both vehicles.
 
 Cost of digging, headless: `<godot> --headless --path game -s tests/dozer_cost.gd`
 

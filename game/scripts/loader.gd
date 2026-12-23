@@ -15,19 +15,21 @@ const LIFT_SPEED := 2.8
 const CURL_ANGLE := -0.45
 const TIP_ANGLE := 0.95
 const TIP_SPEED := 1.8
-## Dirt pours out once the bucket is almost tipped. Any earlier and the moving lip throws it.
-const SLIDE_ANGLE := 0.8
-const POUR_SPEED := 3.0
-## Most dirt in one poured clod. It keeps out slabs, which hold half a bucket and bounce off the truck.
-const POUR_DIRT := 0.5
-## Half width of the pour. Narrower than the bucket, so it need not line up exactly with the bed.
-const POUR_HALF := 1.5
-const SPILL_EVERY := 2
+## Dirt slides out once the bucket is tipped this far.
+const SLIDE_ANGLE := 0.6
+## Width of the pour compared with the bucket, so it need not line up exactly with the bed.
+const POUR_WIDTH := 0.5
+## Volume shown per unit of dirt. A full bucket is heaped up to its back wall.
+const HEAP_BULK := 2.9
+## Where cut ground breaks up: over the front of the bucket's floor, so the bucket runs under it.
+const BREAK := Vector3(0, 0.8, -1.2)
+const BREAK_HALF := Vector3(LoaderModel.WIDTH * 0.6, 0.55, 0.7)
 ## Middle and half size of a cut. It is taller than the bucket, so no overhang stops the cab.
 const CUT := Vector3(0, 1.6, -1.0)
 const CUT_HALF := Vector3(LoaderModel.WIDTH / 2.0, 1.6, 1.0)
 ## Loose clods in here are scooped up.
-const MOUTH := AABB(Vector3(-LoaderModel.WIDTH / 2.0, -0.2, -2.4), Vector3(LoaderModel.WIDTH, 2.6, 2.4))
+const MOUTH := AABB(Vector3(-LoaderModel.WIDTH / 2.0, -0.4, -2.1), Vector3(LoaderModel.WIDTH, 2.6, 2.1))
+const HEAP_AT := Transform3D(Basis.IDENTITY, Vector3(0, 0.17, 0))
 
 ## Bucket height the driver asked for, relative to the bottom of the tracks.
 var bucket_setting := 1.2
@@ -41,6 +43,13 @@ var _model := LoaderModel.new()
 func _init() -> void:
 	super()
 	capacity = CAPACITY
+	heap = DirtHeap.new(Rect2(-LoaderModel.WIDTH / 2.0 + 0.1, -LoaderModel.DEPTH + 0.05, LoaderModel.WIDTH - 0.2, LoaderModel.DEPTH - 0.15),
+		[1.1, 1.1, 0.0, 1.7], HEAP_BULK)
+	heap_depth = 0.6
+	# Chunks only have to roll in, so hardly any miss.
+	expect_loss = 0.1
+	heap.pour_width = POUR_WIDTH
+	heap.pour_speed = 4.0
 	# Tracks, then bucket.
 	outlines = [Rect2(-2.9, -3.95, 5.8, 7.9), Rect2(-3.2, -6.6, 6.4, 2.1)]
 	_add_box(self, Vector3(0, 1.8, 0), Vector3(5.6, 1.6, 7.2))
@@ -58,7 +67,7 @@ func help() -> String:
 
 func status() -> String:
 	var doing := "tipping" if tipping else ("digging" if bucket_setting < CUTTING else "raised")
-	if doing == "digging" and room() <= 0.05:
+	if doing == "digging" and _full:
 		doing = "FULL: raise it"
 	return "bucket %.0f%% full   %s   %s" % [load_dirt / CAPACITY * 100.0, doing, engine_text()]
 
@@ -66,15 +75,9 @@ func status() -> String:
 func _work(delta: float) -> void:
 	_move_bucket(delta)
 	var frame := _bucket_frame()
-	if tilt > SLIDE_ANGLE:
-		if _tick % SPILL_EVERY == 0:
-			_spill_at(frame, load_dirt)
-		return
 	if tilt < 0.1 and not tipping:
-		_collect(frame, MOUTH)
 		_dig(frame)
-	# A deep cut takes more than fits; the rest falls off in front.
-	_spill_at(frame, load_dirt - CAPACITY)
+	_work_heap(frame * HEAP_AT, MOUTH, tilt > SLIDE_ANGLE, delta)
 
 
 func _bucket_frame() -> Transform3D:
@@ -91,7 +94,7 @@ func _move_bucket(delta: float) -> void:
 	var digging := bucket_setting < CUTTING
 	if digging:
 		# Follow the ground ahead: a little below it, or on top of it once the bucket is full.
-		var cut := MAX_CUT if room() > 0.05 else 0.0
+		var cut := 0.0 if _full else MAX_CUT
 		wanted = clampf(_ground_at(LoaderModel.bucket_at(bucket_setting, 0.0).origin.z - LoaderModel.DEPTH) - cut, bucket_setting, bucket_setting + 1.5)
 	bucket_height = move_toward(bucket_height, wanted, LIFT_SPEED * 1.5 * delta)
 	tilt = move_toward(tilt, TIP_ANGLE if tipping else (0.0 if digging else CURL_ANGLE), TIP_SPEED * delta)
@@ -102,22 +105,16 @@ func _dig(frame: Transform3D) -> void:
 	if forward_speed() < 0.3 or not _cut_due(frame.origin):
 		return
 	var box := frame * Transform3D(Basis.IDENTITY, CUT)
-	if bucket_setting < CUTTING and room() > 0.05:
+	if bucket_setting < CUTTING and _wants_dirt():
 		_last_cut = frame.origin
-		_take_ground(box, CUT_HALF)
-	elif _clods.can_loosen() and _tool_in_ground(frame, LoaderModel.WIDTH, -LoaderModel.DEPTH):
+		_clods.loosen(_take_ground(box, CUT_HALF), frame * Transform3D(Basis.IDENTITY, BREAK), BREAK_HALF, linear_velocity * 0.9 + Vector3.UP * 1.5, ClodPool.CHUNK_RADIUS)
+	elif (_full or bucket_setting >= CUTTING) and _clods.can_loosen() and _tool_in_ground(frame, LoaderModel.WIDTH, -LoaderModel.DEPTH):
 		# Raised or full, the bucket knocks the ground loose instead of picking it up.
 		_last_cut = frame.origin
 		_clods.loosen(_cut(box, CUT_HALF), box, CUT_HALF, linear_velocity)
 
 
-## Lets up to `dirt` fall off the lip as one clod.
-func _spill_at(frame: Transform3D, dirt: float) -> void:
-	if dirt > 0.0001:
-		var spot := frame * Vector3(randf_range(-POUR_HALF, POUR_HALF), 0.0, -LoaderModel.DEPTH - 0.5)
-		_spill(minf(dirt, POUR_DIRT), spot, linear_velocity + Vector3.DOWN * POUR_SPEED)
-
-
 func _process(delta: float) -> void:
-	_model.pose(bucket_height, tilt, load_dirt / CAPACITY)
+	_model.pose(bucket_height, tilt)
+	heap.transform = LoaderModel.bucket_at(bucket_height, tilt) * HEAP_AT
 	_roll(_model.tracks, delta)
