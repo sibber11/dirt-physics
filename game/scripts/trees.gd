@@ -323,6 +323,8 @@ static func can_grow(x: float, z: float) -> bool:
 	# The dig site, the start of the dozer and the strip to the eastern edge stay open.
 	if (absf(x) < 34.0 and absf(z) < 50.0) or Vector2(x, z).distance_to(WorldMap.DOZER_START) < 14.0 or (x > 70.0 and absf(z) < 8.0):
 		return false
+	if WorldMap.loose_at(x, z) > 0.0:
+		return false
 	var bank := WorldMap.FORD_BANK_HALF + 3.0 if WorldMap.ford_at(x, z) > 0.0 else WorldMap.BANK_HALF + 1.5
 	if WorldMap.channel_distance(x, z) < bank or WorldMap.on_ramp(x, z) or WorldMap.slope_at(x, z) > MAX_SLOPE:
 		return false

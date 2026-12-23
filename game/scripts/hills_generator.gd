@@ -1,6 +1,6 @@
 class_name HillsGenerator
 extends VoxelGeneratorScript
-## Turns the heights of WorldMap into a signed distance field.
+## Turns the heights of WorldMap, with the loose dirt on top, into a signed distance field.
 ## VoxelGeneratorNoise2D (Voxel Tools 1.7) writes 0 instead of a negative distance
 ## into fully buried blocks, which breaks solidity checks, so it is not used here.
 
@@ -25,7 +25,7 @@ func _init(half := 96) -> void:
 	_flatness.resize(_width * _width)
 	for z in _width:
 		for x in _width:
-			var height := height_at(x - _half, z - _half)
+			var height := height_at(x - _half, z - _half) + WorldMap.loose_at(x - _half, z - _half)
 			_heights[z * _width + x] = height
 			_lowest = minf(_lowest, height)
 			_highest = maxf(_highest, height)

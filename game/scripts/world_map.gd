@@ -32,6 +32,10 @@ const TRUCK_START := Vector2(30, 24)
 const LOADER_START := Vector2(30, 10)
 ## Behind the dozer, close enough to get in and inside the ground kept clear of shrubs around it.
 const PLAYER_START := Vector2(13.5, 23)
+const LOOSE_BED := Rect2(21, 32, 12, 16)
+const LOOSE_BED_DEPTH := 1.4
+const LOOSE_HEAPS: Array[Vector3] = [Vector3(28, -10, 5.0), Vector3(29, -20, 6.5)]
+const LOOSE_HEAP_SLOPE := 0.5
 
 static var _noise := _make_noise()
 
@@ -85,6 +89,14 @@ static func height_at(x: float, z: float) -> float:
 		var edge := lerpf(BANK_HALF, FORD_BANK_HALF, ford)
 		land = lerpf(lerpf(BED, FORD_BED, ford), land, smoothstep(BED_HALF, edge, channel))
 	return land
+
+
+static func loose_at(x: float, z: float) -> float:
+	var inside := minf(minf(x - LOOSE_BED.position.x, LOOSE_BED.end.x - x), minf(z - LOOSE_BED.position.y, LOOSE_BED.end.y - z))
+	var depth := LOOSE_BED_DEPTH * smoothstep(0.0, 3.0, inside)
+	for heap in LOOSE_HEAPS:
+		depth = maxf(depth, (heap.z - Vector2(x - heap.x, z - heap.y).length()) * LOOSE_HEAP_SLOPE)
+	return depth
 
 
 static func _cliff(x: float, z: float, foot: float) -> float:

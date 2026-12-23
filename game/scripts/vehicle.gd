@@ -10,6 +10,11 @@ const REACH := 0.35
 ## Share of the speed the driver asks for that presses against a bank.
 const SHOVE := 0.6
 const POURS_PER_TICK := 7
+const PRESS_EVERY := 4
+const FIRMNESS := Vector2(0.55, 0.35)
+const PACK_DISTANCE := 5.0
+const SOFT_DRAG := 0.8
+const CRUMBS := 0.25
 ## Room a full heap must have again before it takes more ground.
 const REFILL := 0.4
 ## Slowdown per unit of water over the tracks. It levels off, so deep water never stops a vehicle.
@@ -42,6 +47,8 @@ var dumped := 0.0
 var grounded := 0
 ## Depth of the vehicle's bottom below the water, 0 on dry land.
 var wading := 0.0
+var softness := 0.0
+var rut_dirt := 0.0
 var engine := VehicleEngine.new()
 ## Outlines seen from above, for trees and shrubs in the way.
 var outlines: Array[Rect2] = []
@@ -54,6 +61,8 @@ var _start: Vector3
 var _waiting := true
 var _tick := 0
 var _tidy_at := 0
+var _feet: Array[Array] = [[], []]
+var _crumbs := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
@@ -244,6 +253,8 @@ func _physics_process(delta: float) -> void:
 	engine.run(throttle, load_dirt, delta)
 	_drive()
 	_stay_in_arena()
+	if _tick % PRESS_EVERY == 0:
+		_press_ground(delta * PRESS_EVERY)
 	_work(delta)
 	if _tick == _tidy_at:
 		_terrain.tidy(_work_spot())
@@ -253,12 +264,13 @@ func _physics_process(delta: float) -> void:
 func _drive() -> void:
 	var up := global_basis.y
 	wading = Water.depth_at(global_position)
-	var target := _target_speed() / (1.0 + WADING_DRAG * wading)
+	var target := _target_speed() / (1.0 + WADING_DRAG * wading + SOFT_DRAG * softness)
 	var spin := _target_spin()
 	var share := mass / (RAYS_Z.size() * 2.0)
 	var center := global_transform * center_of_mass
 	var space := get_world_3d().direct_space_state
 	grounded = 0
+	_feet = [[], []]
 	for side: float in [-1.0, 1.0]:
 		for z in RAYS_Z:
 			var foot := global_transform * Vector3(side * side_x, 0, z)
@@ -267,6 +279,7 @@ func _drive() -> void:
 			if hit.is_empty() or up.dot(hit.normal) < 0.2:
 				continue
 			grounded += 1
+			_feet[int(side > 0.0)].append(hit.position)
 			var arm: Vector3 = hit.position - center
 			var velocity := linear_velocity + angular_velocity.cross(arm)
 			var normal: Vector3 = hit.normal
@@ -277,6 +290,32 @@ func _drive() -> void:
 			var pull := (wanted - velocity).slide(normal) * RESPONSE + (Vector3.UP * _gravity).slide(normal)
 			pull = (pull * share).limit_length(support * GRIP)
 			apply_force(normal * support + pull, hit.position - global_position)
+
+
+func _press_ground(delta: float) -> void:
+	var firmness := FIRMNESS.x + FIRMNESS.y * (clampf(load_dirt / capacity, 0.0, 1.0) if capacity > 0.0 else 0.0)
+	var share := 1.0 - exp(-linear_velocity.length() * delta / PACK_DISTANCE)
+	softness = 0.0
+	for i in 2:
+		var feet: Array[Vector3] = []
+		feet.assign(_feet[i])
+		if feet.is_empty():
+			continue
+		for foot in feet:
+			softness += _terrain.loose.softness_at(foot, firmness) / (RAYS_Z.size() * 2.0)
+		if softness <= 0.0 or share < 0.002:
+			continue
+		var out := (global_basis.x * (i * 2.0 - 1.0)).slide(Vector3.UP).normalized()
+		var ahead := forward().slide(Vector3.UP).normalized()
+		if forward_speed() < 0.0:
+			feet.reverse()
+			ahead = -ahead
+		_crumbs += _terrain.loose.press(feet, out, ahead, firmness, share)
+		if _crumbs > CRUMBS and _clods.can_loosen():
+			var edge := feet[0] + out * LooseGround.RIM.x + Vector3.UP * 0.4
+			rut_dirt += _crumbs / VOLUME_PER_DIRT
+			_clods.loosen(_crumbs / VOLUME_PER_DIRT, Transform3D(Basis.IDENTITY, edge), Vector3(0.4, 0.2, 0.4), out * 1.5 + Vector3.UP * 1.5, ClodPool.CHUNK_RADIUS)
+			_crumbs = 0.0
 
 
 func _stay_in_arena() -> void:

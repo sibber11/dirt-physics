@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -704,7 +704,7 @@ func _test_map() -> void:
 	var worst := 0.0
 	for x in range(-80, 81, 8): for z in range(-88, 89, 8):
 		if WorldMap.slope_at(x, z) < 0.5:
-			worst = maxf(worst, absf(ground(x, z).y - WorldMap.height_at(x, z)))
+			worst = maxf(worst, absf(ground(x, z).y - WorldMap.height_at(x, z) - WorldMap.loose_at(x, z)))
 	check(worst < 0.5, "terrain matches the map within %.2f" % worst)
 	await park(WorldMap.RIVER_FORD, -38, Vector3.FORWARD, 1.5)
 	var t: float = await drive_until(func(): return d.global_position.z < -74.0, 25.0)
@@ -723,7 +723,7 @@ func _test_cliff() -> void:
 	check(ground(60, top).y < before.y - 2.0, "blast took %.1f off the cliff top" % (before.y - ground(60, top).y))
 
 
-## A tree on fairly flat, dry ground with nothing in the way for 24 units before it. Returns [foot, direction to drive].
+## A tree on fairly flat, dry, firm ground with nothing in the way for 24 units before it. Returns [foot, direction to drive].
 func tree_to_ram() -> Array:
 	var all: Array[Vector3] = main.trees.positions()
 	for foot in all:
@@ -734,6 +734,9 @@ func tree_to_ram() -> Array:
 				var at := foot - dir * step
 				clear = clear and maxf(absf(at.x), absf(at.z)) < 84.0 and at.z > -45.0 \
 						and WorldMap.channel_distance(at.x, at.z) > 15.0 and WorldMap.slope_at(at.x, at.z) < 0.4
+				for side: float in [-4.0, 0.0, 4.0]:
+					var beside := at + dir.cross(Vector3.UP) * side
+					clear = clear and WorldMap.loose_at(beside.x, beside.z) <= 0.0
 			for other in all:
 				var gap := other - foot
 				clear = clear and (other == foot or absf(gap.dot(dir.cross(Vector3.UP))) > 5.0 or gap.dot(dir) > 5.0 or gap.dot(dir) < -26.0)
@@ -1126,6 +1129,78 @@ func _test_hung() -> void:
 		var time: float = await drive_until(func(): return v.global_position.distance_to(pos) > 8.0, 15.0, v)
 		check(time < 6.0, "%s drove off a ridge under its belly in %.1f s" % [v.get_script().get_global_name(), time])
 	await settle()
+
+
+func rut(x: float) -> float:
+	var total := 0.0
+	for side: float in [-DumpTruckModel.WHEEL_X, DumpTruckModel.WHEEL_X]:
+		for z in range(37, 44):
+			total += ground(x + side, z).y / 14.0
+	return total
+
+
+func _test_soft() -> void:
+	var t: DumpTruck = main.truck
+	var loose: LooseGround = main.terrain.loose
+	var x := 27.0
+	var pass_over := func(v: Vehicle, from: Vector2, distance: float) -> float:
+		await place(v, from.x, from.y, Vector3.FORWARD)
+		v.engine.shift(2)
+		var time: float = await drive_until(func(): return v.global_position.z < from.y - distance, 15.0, v)
+		await settle()
+		return time
+	var lo := Vector3i(-12, -25, 8)
+	var size := Vector3i(24, 45, 40)
+	var before := volume(lo, size)
+	await pass_over.call(t, Vector2(0, 45), 30.0)
+	check(volume(lo, size) == before and main.clods.launched == 0, "firm ground does not give way")
+
+	lo = Vector3i(10, -25, 18)
+	size = Vector3i(34, 45, 42)
+	before = volume(lo, size)
+	var heights := [rut(x)]
+	for i in 6:
+		await pass_over.call(t, Vector2(x, 54), 32.0)
+		heights.append(rut(x))
+	print("INFO  height in the ruts after each pass: ", heights.map(func(h: float) -> float: return snappedf(h, 0.01)))
+	check(heights[0] - heights[1] > 0.15, "the first pass leaves ruts %.2f deep" % (heights[0] - heights[1]))
+	check(heights[0] - heights[6] > (heights[0] - heights[1]) * 1.2, "more passes make them %.2f deep" % (heights[0] - heights[6]))
+	check(heights[5] - heights[6] < 0.04, "then they hold: the last pass took %.2f" % (heights[5] - heights[6]))
+	var inner := Vector3(x + DumpTruckModel.WHEEL_X, 0, 40)
+	check(loose.compactness_at(inner) > 0.4 and loose.compactness_at(Vector3(x, 0, 40)) < 0.1, "packed to %.2f in the rut, %.2f between them" % [loose.compactness_at(inner), loose.compactness_at(Vector3(x, 0, 40))])
+	var edge := 0.0
+	for z in range(37, 44):
+		edge += (ground(x + DumpTruckModel.WHEEL_X + 2.0, z).y - WorldMap.height_at(x + DumpTruckModel.WHEEL_X + 2.0, z) - WorldMap.loose_at(x + DumpTruckModel.WHEEL_X + 2.0, z)) / 7.0
+	check(edge > 0.05, "the dirt moved aside: the edge rose %.2f" % edge)
+	check(t.rut_dirt > 0.0, "%.2f dirt broke off the edges as chunks" % t.rut_dirt)
+	var waiting: float = main.clods._surplus * -Vehicle.VOLUME_PER_DIRT + t._crumbs + loose._owed
+	for rise in loose._rise:
+		waiting += rise
+	check(absf(volume(lo, size) - before + waiting) < 0.5, "no dirt lost: off by %.2f" % (volume(lo, size) - before + waiting))
+
+	var light: float = heights[6]
+	t.heap.dirt = t.capacity
+	await pass_over.call(t, Vector2(x, 54), 32.0)
+	check(light - rut(x) > 0.05, "a full truck sinks %.2f deeper" % (light - rut(x)))
+	t.heap.dirt = 0.0
+
+	for v: Vehicle in [main.loader, main.dozer, t]:
+		if v is Crawler:
+			v.set("blade_setting" if v is Dozer else "bucket_setting", 1.5)
+		for from: Vector2 in [Vector2(x, 54), Vector2(WorldMap.LOOSE_HEAPS[0].x, 3)]:
+			var time: float = await pass_over.call(v, from, 26.0)
+			check(time > 1.0 and time < 10.0, "%s crossed loose dirt in %.1f s" % [v.get_script().get_global_name(), time])
+		await place(v, -40.0 if v is Loader else -30.0, -20, Vector3.FORWARD)
+
+	var spot := ground(-20, 0)
+	check(loose.depth_at(spot) == 0.0 and loose.compactness_at(spot) == 1.0, "untouched ground is firm")
+	for i in 10:
+		main.clods.spill(0.3, spot + Vector3.UP * 2.0, Vector3.ZERO)
+		await ticks(5)
+	await settle()
+	check(loose.depth_at(spot) > 0.1 and loose.compactness_at(spot) < 0.1, "dumped dirt is loose: %.2f deep" % loose.depth_at(spot))
+	main.terrain.scoop(Transform3D(Basis.IDENTITY, spot), Vector3(3, 3, 3))
+	check(loose.depth_at(spot) == 0.0, "digging it away leaves none")
 
 
 ## The loader fills the truck on level ground, from the side. The driver need not stop at an

@@ -72,6 +72,7 @@ func _build_world() -> void:
 	ground.set_shader_parameter("grain", grain)
 	var heights := (terrain.generator as HillsGenerator).height_image(DirtTerrain.HALF)
 	ground.set_shader_parameter("original_height", ImageTexture.create_from_image(heights))
+	ground.set_shader_parameter("loose_ground", terrain.loose.texture)
 	ground.set_shader_parameter("half_size", float(DirtTerrain.HALF))
 	var lump: ShaderMaterial = ground.duplicate()
 	lump.set_shader_parameter("is_clod", true)

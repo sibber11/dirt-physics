@@ -49,7 +49,7 @@ func _plant() -> void:
 
 
 func _plant_one(at: Vector2, size: float, yaw: float, chunk: int) -> void:
-	if maxf(absf(at.x), absf(at.y)) > EDGE or _on_shore(at) or WorldMap.slope_at(at.x, at.y) > MAX_SLOPE or _on_ledge(at):
+	if maxf(absf(at.x), absf(at.y)) > EDGE or _on_shore(at) or WorldMap.loose_at(at.x, at.y) > 0.0 or WorldMap.slope_at(at.x, at.y) > MAX_SLOPE or _on_ledge(at):
 		return
 	_add(at, size, yaw, chunk)
 

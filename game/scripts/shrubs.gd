@@ -39,7 +39,7 @@ static func can_grow(x: float, z: float) -> bool:
 		return false
 	if WorldMap.ford_at(x, z) > 0.0 and WorldMap.channel_distance(x, z) < WorldMap.FORD_BANK_HALF + 3.0:
 		return false
-	return not _on_shore(at) and WorldMap.slope_at(x, z) < MAX_SLOPE and not _on_ledge(at)
+	return not _on_shore(at) and WorldMap.loose_at(x, z) <= 0.0 and WorldMap.slope_at(x, z) < MAX_SLOPE and not _on_ledge(at)
 
 
 func _plant() -> void:

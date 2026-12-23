@@ -12,6 +12,7 @@ const HEIGHT := 64
 const BEDROCK := -26.0
 
 var tool: VoxelTool
+var loose := LooseGround.new(self)
 var _crumb_tasks: Array[int] = []
 var _probe := SphereShape3D.new()
 var _probe_query := PhysicsShapeQueryParameters3D.new()
@@ -39,6 +40,10 @@ func _ready() -> void:
 	_probe_query.collision_mask = LAYER
 
 
+func _process(_delta: float) -> void:
+	loose.refresh()
+
+
 func is_ready() -> bool:
 	return is_area_meshed(bounds) and not raycast_down(Vector3(0, 30, 0), 60.0).is_empty()
 
@@ -60,6 +65,7 @@ func carve(center: Vector3, radius: float) -> void:
 		var side := Vector3(cos(angle), randf_range(-0.35, 0.25), sin(angle))
 		tool.do_sphere(center + side * radius * 0.72, radius * randf_range(0.3, 0.45))
 	_remove_crumbs(center, ceili(radius) + 5)
+	loose.clear(center, radius)
 	changed.emit(center, radius * 1.15)
 
 
@@ -73,17 +79,20 @@ func scoop(frame: Transform3D, half: Vector3) -> float:
 	tool.copy(origin, buffer, 1 << VoxelBuffer.CHANNEL_SDF, false)
 	var inverse := frame.affine_inverse()
 	var volume := 0.0
-	for y in range(maxi(0, int(BEDROCK) - origin.y), size.y):
-		for z in size.z:
-			for x in size.x:
+	for z in size.z:
+		for x in size.x:
+			var column := 0.0
+			for y in range(maxi(0, int(BEDROCK) - origin.y), size.y):
 				var p := (inverse * Vector3(origin + Vector3i(x, y, z))).abs() - half
 				var inside := -maxf(p.x, maxf(p.y, p.z))
 				if inside < -1.0:
 					continue
 				var old := buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)
 				if inside > old:
-					volume += filled(old) - filled(inside)
+					column += filled(old) - filled(inside)
 					buffer.set_voxel_f(inside, x, y, z, VoxelBuffer.CHANNEL_SDF)
+			loose.shift(origin.x + x, origin.z + z, -column)
+			volume += column
 	if volume > 0.0:
 		tool.paste(origin, buffer, 1 << VoxelBuffer.CHANNEL_SDF)
 		changed.emit(frame.origin, half.x)
@@ -119,6 +128,7 @@ func _erase(crumbs: Array[Vector3i], origin: Vector3i) -> void:
 	tool.mode = VoxelTool.MODE_SET
 	for p in crumbs:
 		tool.set_voxel_f(origin + p, 1.0)
+		loose.shift(origin.x + p.x, origin.z + p.z, -1.0)
 
 
 func _exit_tree() -> void:
@@ -155,25 +165,32 @@ static func _find_crumbs(buffer: VoxelBuffer, size: int) -> Array[Vector3i]:
 ## and more on top of a pile. Returns the volume it really added.
 func deposit(ground: Vector3, normal: Vector3, clod_radius: float) -> float:
 	var center := ground - normal * clod_radius * 0.7
-	var before := _volume_around(center, clod_radius * 1.7)
+	var before := _columns_around(center, clod_radius * 1.7)
 	tool.mode = VoxelTool.MODE_ADD
 	tool.do_sphere(center, clod_radius * 1.7)
 	changed.emit(ground, clod_radius * 1.55)
-	return _volume_around(center, clod_radius * 1.7) - before
+	var after := _columns_around(center, clod_radius * 1.7)
+	var added := 0.0
+	for at: Vector2i in after:
+		loose.shift(at.x, at.y, after[at] - before[at])
+		added += after[at] - before[at]
+	return added
 
 
-func _volume_around(center: Vector3, radius: float) -> float:
+func _columns_around(center: Vector3, radius: float) -> Dictionary[Vector2i, float]:
 	var from := Vector3i((center - Vector3.ONE * (radius + 0.5)).floor())
 	var size := Vector3i((center + Vector3.ONE * (radius + 0.5)).ceil()) - from + Vector3i.ONE
 	var buffer := VoxelBuffer.new()
 	buffer.create(size.x, size.y, size.z)
 	tool.copy(from, buffer, 1 << VoxelBuffer.CHANNEL_SDF, false)
-	var total := 0.0
-	for y in size.y:
-		for z in size.z:
-			for x in size.x:
+	var columns: Dictionary[Vector2i, float] = {}
+	for z in size.z:
+		for x in size.x:
+			var total := 0.0
+			for y in size.y:
 				total += filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF))
-	return total
+			columns[Vector2i(from.x + x, from.z + z)] = total
+	return columns
 
 
 ## Signed distance blended between the eight voxels around a point. Negative is dirt.

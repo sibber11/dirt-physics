@@ -6,6 +6,7 @@ uniform bool is_clod = false;
 uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
 // Height of the untouched ground, one texel per world unit. Anything off it was dug or dumped.
 uniform sampler2D original_height : filter_linear, repeat_disable;
+uniform sampler2D loose_ground : filter_linear, repeat_disable;
 uniform float half_size = 96.0;
 uniform float water_level = -2.5;
 // Middle lines of the canals as in WorldMap.river_z and canal_x: offset, swing, frequency.
@@ -83,6 +84,7 @@ void fragment() {
 	float kept = 0.0;
 	float before = 0.0;
 	float steep = 0.0;
+	float loose = 0.0;
 	if (!is_clod) {
 		vec2 at = (p.xz + half_size) / (2.0 * half_size);
 		vec2 texel = vec2(0.5 / half_size, 0.0);
@@ -95,12 +97,17 @@ void fragment() {
 		// after moving a little sideways. The mesh also rounds off steep edges, hence the slack.
 		float off = abs(before - p.y) / sqrt(1.0 + steep * steep) - 0.2 * smoothstep(0.7, 2.0, steep);
 		kept = 1.0 - smoothstep(0.15, 0.7, off + (fine - 0.5) * 0.3);
+		vec2 layer = texture(loose_ground, at + texel.xx * 0.5).rg;
+		float covered = smoothstep(0.1, 0.4, layer.r);
+		kept *= 1.0 - covered;
+		loose = covered * (1.0 - layer.g);
 		dryness = kept;
 	}
 	vec3 damp_soil = vec3(0.055, 0.031, 0.017);
 	vec3 dry_soil = vec3(0.15, 0.095, 0.052);
 	vec3 col = mix(damp_soil, dry_soil, clamp(dryness * (0.7 + 0.6 * coarse), 0.0, 1.0));
 	ALBEDO = col * tint * (0.45 + 0.7 * fine + 0.45 * specks);
+	ALBEDO *= mix(1.0, 0.5 + 0.55 * smoothstep(0.35, 0.65, specks), loose);
 	if (kept > 0.0) {
 		ALBEDO = mix(ALBEDO, untouched(before, steep, coarse, fine, specks), smoothstep(0.35, 0.75, kept));
 		// Flat facets on old ground only; dug soil stays smooth. Sliver triangles of the voxel

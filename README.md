@@ -35,6 +35,11 @@ Breaking ground: anything heavy that hits the ground hard enough breaks it into 
 bank or landing, falling trees, big chunks from a blast. Rolling, skidding and lying still break nothing.
 `earth_breaker.gd` decides from the impact energy; `STRENGTH` sets how tough the ground is.
 
+Loose ground: dirt that was dug, blasted or dumped stays loose where it lands. Tracks and wheels press ruts into it,
+push it aside and pack it, so ruts get deeper for a few passes and then hold. A full truck sinks deeper than an empty
+one. Untouched ground is firm. A loose bed and two heaps lie ready near the parked machines (`LOOSE_BED` and
+`LOOSE_HEAPS` in `world_map.gd`). `loose_ground.gd` keeps the depth and compactness of every spot.
+
 Dump truck: WASD drives and steers like a car. Clods that fall into the
 bed stay there: push dirt off a ledge with the dozer, or blast next to it. On flat ground, back up to a
 pile and hold E to load from behind. Hold Q to tip the load out. `vehicle.gd` holds what all vehicles share.
