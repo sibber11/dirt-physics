@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -1139,20 +1139,121 @@ func rut(x: float) -> float:
 	return total
 
 
+func pass_over(v: Vehicle, from: Vector2, distance: float) -> float:
+	await place(v, from.x, from.y, Vector3.FORWARD)
+	v.engine.shift(2)
+	var time: float = await drive_until(func(): return v.global_position.z < from.y - distance, 15.0, v)
+	await settle()
+	return time
+
+
+func dirt_waiting() -> float:
+	var loose: LooseGround = main.terrain.loose
+	var waiting: float = main.clods._surplus * -Vehicle.VOLUME_PER_DIRT + main.truck._crumbs + loose._owed
+	for rise in loose._rise:
+		waiting += rise
+	return waiting
+
+
+func unevenness(xs: Array, zs: Array) -> float:
+	var total := 0.0
+	for z: int in zs:
+		var row := xs.map(func(x: int) -> float: return ground(x, z).y)
+		var middle := (xs.size() - 1) / 2.0
+		var mean: float = row.reduce(func(a: float, b: float) -> float: return a + b) / row.size()
+		var slope := 0.0
+		var spread := 0.0
+		for i in row.size():
+			slope += (i - middle) * (row[i] - mean)
+			spread += (i - middle) * (i - middle)
+		for i in row.size():
+			row[i] -= mean + (i - middle) * slope / spread
+		total += (row.max() - row.min()) / zs.size()
+	return total
+
+
+func packed_under(xs: Array, zs: Array) -> float:
+	var total := 0.0
+	for z: int in zs:
+		for x: int in xs:
+			total += main.terrain.loose.compactness_at(Vector3(x, 0, z)) / (xs.size() * zs.size())
+	return total
+
+
+func _test_roll() -> void:
+	var r: Roller = main.roller
+	var t: DumpTruck = main.truck
+	var xs := range(25, 30)
+	var zs := range(37, 44)
+	check(outward(func() -> PackedVector3Array: return r._model._drums[0].mesh.get_faces()) > 0.0, "drum faces point outwards")
+	var lo := Vector3i(-12, -25, 8)
+	var size := Vector3i(24, 45, 40)
+	var before := volume(lo, size)
+	await pass_over(r, Vector2(0, 45), 30.0)
+	check(volume(lo, size) == before and main.clods.launched == 0 and r.ground_packed == 1.0, "firm ground stays as it is")
+	await place(r, 0, 30, Vector3.FORWARD)
+	var rest := r.global_position
+	await ticks(120)
+	check(r.global_position.distance_to(rest) < 0.15, "parked, drifted %.3f in 2 s" % r.global_position.distance_to(rest))
+
+	for i in 3:
+		await pass_over(t, Vector2(27, 54), 32.0)
+	lo = Vector3i(10, -25, 18)
+	size = Vector3i(34, 45, 42)
+	before = volume(lo, size) + dirt_waiting()
+	var launched: int = main.clods.launched
+	var bumps := [unevenness(xs, zs)]
+	var packed := [packed_under(xs, zs)]
+	for i in 4:
+		var time: float = await pass_over(r, Vector2(27, 54), 32.0)
+		check(time < 14.0, "rolled over the bed in %.1f s" % time)
+		bumps.append(unevenness(xs, zs))
+		packed.append(packed_under(xs, zs))
+	var round_all := func(values: Array) -> Array: return values.map(func(v: float) -> float: return snappedf(v, 0.01))
+	print("INFO  unevenness %s, compactness %s after each pass" % [round_all.call(bumps), round_all.call(packed)])
+	check(bumps[0] > 0.25 and bumps[4] < bumps[0] * 0.5, "ruts %.2f deep flattened to %.2f" % [bumps[0], bumps[4]])
+	check(packed[1] < 0.9 and packed[4] > 0.9, "packed from %.2f to %.2f, not all in one pass" % [packed[0], packed[4]])
+	check(main.clods.launched == launched, "the roller breaks off no chunks")
+	var change: float = volume(lo, size) + dirt_waiting() - before
+	check(absf(change) < 0.5, "no dirt lost: off by %.2f" % change)
+	check(r.status().contains("% packed"), "status: %s" % r.status())
+
+	var ridge := range(29, 34)
+	var beside := unevenness(ridge, zs)
+	for i in 3:
+		check(await pass_over(r, Vector2(31, 45.5), 23.0) < INF, "rolled along the ridge")
+	check(unevenness(ridge, zs) < beside * 0.6, "the ridge beside the ruts went from %.2f to %.2f" % [beside, unevenness(ridge, zs)])
+
+	var height := rut(27.0)
+	t.heap.dirt = t.capacity
+	await pass_over(t, Vector2(27, 54), 32.0)
+	t.heap.dirt = 0.0
+	check(absf(height - rut(27.0)) < 0.05, "a full truck sinks only %.2f into rolled ground" % (height - rut(27.0)))
+	await place(t, -30, -20, Vector3.FORWARD)
+
+	await place(main.loader, -40, -20, Vector3.FORWARD)
+	for heap in WorldMap.LOOSE_HEAPS:
+		var over: float = await pass_over(r, Vector2(heap.x, heap.y + 12.0), 22.0)
+		check(over < INF, "crossed a loose heap in %.1f s" % over)
+	r.engine.shift(1)
+	for i in 3:
+		await place(r, WorldMap.RIVER_FORD, -38, Vector3.FORWARD)
+		r.engine.shift(i + 1)
+		var time: float = await drive_until(func(): return r.global_position.z < -74.0, 40.0, r)
+		check(time < INF, "crossed the ford in gear %d in %.1f s" % [i + 1, time])
+	await place(r, WorldMap.RAMP_X.x - 6.0, -76.5, Vector3.RIGHT)
+	var climb: float = await drive_until(func(): return r.global_position.x > WorldMap.RAMP_X.y + 6.0, 25.0, r)
+	check(climb < INF, "climbed the ramp in %.1f s" % climb)
+
+
 func _test_soft() -> void:
 	var t: DumpTruck = main.truck
 	var loose: LooseGround = main.terrain.loose
 	var x := 27.0
-	var pass_over := func(v: Vehicle, from: Vector2, distance: float) -> float:
-		await place(v, from.x, from.y, Vector3.FORWARD)
-		v.engine.shift(2)
-		var time: float = await drive_until(func(): return v.global_position.z < from.y - distance, 15.0, v)
-		await settle()
-		return time
 	var lo := Vector3i(-12, -25, 8)
 	var size := Vector3i(24, 45, 40)
 	var before := volume(lo, size)
-	await pass_over.call(t, Vector2(0, 45), 30.0)
+	await pass_over(t, Vector2(0, 45), 30.0)
 	check(volume(lo, size) == before and main.clods.launched == 0, "firm ground does not give way")
 
 	lo = Vector3i(10, -25, 18)
@@ -1160,7 +1261,7 @@ func _test_soft() -> void:
 	before = volume(lo, size)
 	var heights := [rut(x)]
 	for i in 6:
-		await pass_over.call(t, Vector2(x, 54), 32.0)
+		await pass_over(t, Vector2(x, 54), 32.0)
 		heights.append(rut(x))
 	print("INFO  height in the ruts after each pass: ", heights.map(func(h: float) -> float: return snappedf(h, 0.01)))
 	check(heights[0] - heights[1] > 0.15, "the first pass leaves ruts %.2f deep" % (heights[0] - heights[1]))
@@ -1173,14 +1274,12 @@ func _test_soft() -> void:
 		edge += (ground(x + DumpTruckModel.WHEEL_X + 2.0, z).y - WorldMap.height_at(x + DumpTruckModel.WHEEL_X + 2.0, z) - WorldMap.loose_at(x + DumpTruckModel.WHEEL_X + 2.0, z)) / 7.0
 	check(edge > 0.05, "the dirt moved aside: the edge rose %.2f" % edge)
 	check(t.rut_dirt > 0.0, "%.2f dirt broke off the edges as chunks" % t.rut_dirt)
-	var waiting: float = main.clods._surplus * -Vehicle.VOLUME_PER_DIRT + t._crumbs + loose._owed
-	for rise in loose._rise:
-		waiting += rise
+	var waiting := dirt_waiting()
 	check(absf(volume(lo, size) - before + waiting) < 0.5, "no dirt lost: off by %.2f" % (volume(lo, size) - before + waiting))
 
 	var light: float = heights[6]
 	t.heap.dirt = t.capacity
-	await pass_over.call(t, Vector2(x, 54), 32.0)
+	await pass_over(t, Vector2(x, 54), 32.0)
 	check(light - rut(x) > 0.05, "a full truck sinks %.2f deeper" % (light - rut(x)))
 	t.heap.dirt = 0.0
 
@@ -1188,7 +1287,7 @@ func _test_soft() -> void:
 		if v is Crawler:
 			v.set("blade_setting" if v is Dozer else "bucket_setting", 1.5)
 		for from: Vector2 in [Vector2(x, 54), Vector2(WorldMap.LOOSE_HEAPS[0].x, 3)]:
-			var time: float = await pass_over.call(v, from, 26.0)
+			var time: float = await pass_over(v, from, 26.0)
 			check(time > 1.0 and time < 10.0, "%s crossed loose dirt in %.1f s" % [v.get_script().get_global_name(), time])
 		await place(v, -40.0 if v is Loader else -30.0, -20, Vector3.FORWARD)
 

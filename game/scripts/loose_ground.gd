@@ -13,6 +13,8 @@ const CRUMBLE := 0.2
 const STEP := 0.08
 const GRAIN := 500.0 / 32767.0
 const WINDOW := 3
+const FLAT := 0.04
+const DRUM_REACH := 2.5
 
 var texture: ImageTexture
 
@@ -104,10 +106,50 @@ func press(feet: Array[Vector3], out: Vector3, ahead: Vector3, firmness: float, 
 				var spot: Vector3 = foot + (part[0] as Vector3) * lerpf(RIM.x, RIM.y, step / 2.0)
 				var at := Vector2i(roundi(spot.x), roundi(spot.z))
 				edges[at] = edges.get(at, 0.0) + pushed * float(part[1]) / 3.0
-	return 0.0 if pressed.is_empty() else _move(feet, pressed, edges)
+	return 0.0 if pressed.is_empty() else _move(feet, pressed, edges, CRUMBLE)
 
 
-func _move(feet: Array[Vector3], pressed: Dictionary, edges: Dictionary) -> float:
+func roll(drum: Transform3D, half: Vector2, firmness: float, share: float) -> float:
+	var right := drum.basis.x.slide(Vector3.UP).normalized()
+	var ahead := right.cross(Vector3.UP)
+	var tilt := -Vector2(drum.basis.y.dot(right), drum.basis.y.dot(ahead)) / maxf(drum.basis.y.y, 0.3)
+	var heights: Dictionary[Vector2i, float] = {}
+	var loose := false
+	var compactness := 0.0
+	var mean := 0.0
+	var reach := half.length()
+	for z in range(ceili(drum.origin.z - reach), floori(drum.origin.z + reach) + 1):
+		for x in range(ceili(drum.origin.x - reach), floori(drum.origin.x + reach) + 1):
+			var spot := Vector3(x, drum.origin.y, z)
+			var offset := Vector2((spot - drum.origin).dot(right), (spot - drum.origin).dot(ahead))
+			if absf(offset.x) > half.x or absf(offset.y) > half.y or not _terrain.contains(spot, 9.0):
+				continue
+			heights[Vector2i(x, z)] = _terrain.surface_above(spot + Vector3.DOWN * DRUM_REACH).y - tilt.dot(offset)
+			mean += heights[Vector2i(x, z)]
+			compactness += compactness_at(spot)
+			loose = loose or _depth[_cell(x, z)] >= THIN
+	if not loose:
+		return 1.0
+	mean /= heights.size()
+	var pressed := {}
+	var edges := {}
+	for at in heights:
+		var cell := _cell(at.x, at.y)
+		var excess := heights[at] - mean
+		if excess < -FLAT:
+			edges[at] = -excess
+		if _depth[cell] < THIN:
+			continue
+		_set_cell(cell, _depth[cell], maxf(_packed[cell], lerpf(_packed[cell], firmness, share)))
+		if excess > FLAT:
+			pressed[at] = true
+			_sink[cell] += minf(excess, _depth[cell]) * share
+	if not pressed.is_empty() and not edges.is_empty():
+		_move([drum.origin - right * half.x, drum.origin, drum.origin + right * half.x], pressed, edges, 0.0)
+	return compactness / heights.size()
+
+
+func _move(feet: Array[Vector3], pressed: Dictionary, edges: Dictionary, crumble: float) -> float:
 	for at: Vector2i in pressed:
 		edges.erase(at)
 	var sinking := pressed.keys().filter(func(at: Vector2i) -> bool: return _sink[_cell(at.x, at.y)] >= STEP)
@@ -129,7 +171,7 @@ func _move(feet: Array[Vector3], pressed: Dictionary, edges: Dictionary) -> floa
 		_sink[cell] = 0.0
 		shift(at.x, at.y, gone)
 		taken -= gone
-	var crumbs := taken * CRUMBLE
+	var crumbs := taken * crumble
 	_owed += taken - crumbs
 	var weights := 0.0
 	for at: Vector2i in edges:

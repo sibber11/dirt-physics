@@ -13,7 +13,6 @@ const HEAP_AT := Transform3D(Basis.IDENTITY, Vector3(0, 0.23, 0))
 const WALLS := 1.5
 ## Volume shown per unit of dirt. A full bed is heaped above its walls.
 const HEAP_BULK := 3.9
-const TURN_RADIUS := 9.0
 const TIP_ANGLE := 0.9
 const TIP_SPEED := 0.8
 ## Dirt slides out once the bed is this steep.
@@ -46,6 +45,7 @@ func _init() -> void:
 	heap = DirtHeap.new(HEAP_AREA, [WALLS, WALLS, WALLS + 0.5, WALLS], HEAP_BULK)
 	heap.pour_speed = 1.8
 	side_x = DumpTruckModel.WHEEL_X
+	turn_radius = 9.0
 	engine.top_speed = [7.0, 12.0, 17.0]
 	# A full bed is slow in third gear but never stalls the engine.
 	engine.pull = [36.0, 18.0, 12.0]
@@ -56,11 +56,6 @@ func _init() -> void:
 		_add_box(self, Vector3(side * 2.4, 2.9, 1.5), Vector3(0.3, 1.6, 6.0))
 	_add_box(self, Vector3(0, 2.9, 4.4), Vector3(4.8, 1.6, 0.3))
 	add_child(_model)
-
-
-## Turns like a car: only while rolling, and the other way round in reverse.
-func _target_spin() -> float:
-	return -steer * clampf(forward_speed() / TURN_RADIUS, -1.0, 1.0)
 
 
 func help() -> String:

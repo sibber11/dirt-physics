@@ -54,6 +54,7 @@ var engine := VehicleEngine.new()
 var outlines: Array[Rect2] = []
 ## Distance from the middle to the tracks or wheels.
 var side_x := 2.25
+var turn_radius := 9.0
 
 var _terrain: DirtTerrain
 var _clods: ClodPool
@@ -95,9 +96,9 @@ func _target_speed() -> float:
 	return engine.track_speed(throttle, load_dirt)
 
 
-## Turning speed the driver asks for.
+## Turns like a car: only while rolling, and the other way round in reverse.
 func _target_spin() -> float:
-	return 0.0
+	return -steer * clampf(forward_speed() / turn_radius, -1.0, 1.0)
 
 
 ## Extra speed that counts when the vehicle leans on the ground, so it also breaks a bank it is stuck against.
@@ -292,17 +293,22 @@ func _drive() -> void:
 			apply_force(normal * support + pull, hit.position - global_position)
 
 
+func _measure_softness(firmness: float) -> void:
+	softness = 0.0
+	for side in _feet:
+		for foot: Vector3 in side:
+			softness += _terrain.loose.softness_at(foot, firmness) / (RAYS_Z.size() * 2.0)
+
+
 func _press_ground(delta: float) -> void:
 	var firmness := FIRMNESS.x + FIRMNESS.y * (clampf(load_dirt / capacity, 0.0, 1.0) if capacity > 0.0 else 0.0)
 	var share := 1.0 - exp(-linear_velocity.length() * delta / PACK_DISTANCE)
-	softness = 0.0
+	_measure_softness(firmness)
 	for i in 2:
 		var feet: Array[Vector3] = []
 		feet.assign(_feet[i])
 		if feet.is_empty():
 			continue
-		for foot in feet:
-			softness += _terrain.loose.softness_at(foot, firmness) / (RAYS_Z.size() * 2.0)
 		if softness <= 0.0 or share < 0.002:
 			continue
 		var out := (global_basis.x * (i * 2.0 - 1.0)).slide(Vector3.UP).normalized()

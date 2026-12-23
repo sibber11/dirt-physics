@@ -75,10 +75,10 @@ func face(points: Array) -> void:
 			_st.add_vertex(p)
 
 
-func wheel(x: float, y: float, z: float, radius: float, width: float, color: Color) -> void:
+func wheel(x: float, y: float, z: float, radius: float, width: float, color: Color, sides := 10) -> void:
 	var outline := PackedVector2Array()
-	for i in 10:
-		outline.append(Vector2(z, y) + Vector2.from_angle(i * TAU / 10.0) * radius)
+	for i in sides:
+		outline.append(Vector2(z, y) + Vector2.from_angle(i * TAU / sides) * radius)
 	prism(outline, x, width, color)
 
 

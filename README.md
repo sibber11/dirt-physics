@@ -49,6 +49,10 @@ fills it from the ground or from loose clods. Hold E to raise it all the way, dr
 truck's bed until almost touching, and hold C to tip it out. Three buckets nearly fill the truck.
 `crawler.gd` holds what it shares with the dozer.
 
+Roller: the green machine with two wide drums flattens ruts and packs loose dirt. Drive over it slowly, about four passes
+for the firmest ground; the status line shows how firmly the ground under the drums is packed. Rolled ground holds even a full truck,
+and digging makes it loose again. `roller.gd`.
+
 Loads: ground breaks into small chunks that land in the bucket or bed, lie there for a moment and sink into the heap.
 The heap slumps, runs over the walls when it is too high, and breaks into chunks again when tipped.
 `dirt_heap.gd` does this for both vehicles.
