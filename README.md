@@ -58,6 +58,9 @@ Roller: the green machine with two wide drums flattens ruts and packs loose dirt
 for the firmest ground; the status line shows how firmly the ground under the drums is packed. Rolled ground holds even a full truck,
 and digging makes it loose again. `roller.gd`.
 
+Jeep: light and fast on soft springs. It leaves no marks on firm ground and only shallow ruts in loose dirt, but deep sand and
+wet dirt slow it to a crawl. `jeep.gd`; `wheels.gd` turns and steers the wheels of the jeep and the truck.
+
 Loads: ground breaks into small chunks that land in the bucket or bed, lie there for a moment and sink into the heap.
 The heap slumps, runs over the walls when it is too high, and breaks into chunks again when tipped.
 `dirt_heap.gd` does this for both vehicles.

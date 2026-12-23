@@ -33,7 +33,7 @@ func status() -> String:
 
 func _press_ground(delta: float) -> void:
 	_measure_softness(DRUM_FIRMNESS)
-	if grounded < RAYS_Z.size():
+	if grounded < rays_z.size():
 		return
 	var share := 1.0 - exp(-linear_velocity.length() * delta / ROLL_DISTANCE)
 	ground_packed = 0.0

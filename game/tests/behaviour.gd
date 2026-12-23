@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll, soils, sandpit. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll, soils, sandpit, jeep. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -1361,7 +1361,7 @@ func _test_sandpit() -> void:
 	check(mix.main() == Soil.Kind.GRAVEL, "and changes with it")
 
 	var pile: Vector3 = WorldMap.SOIL_PILES[Soil.Kind.GRAVEL]
-	await place(t, pile.x, pile.y + 9.0, Vector3.BACK)
+	await place(t, pile.x, pile.y + (DumpTruck.BITE_Z[0] + DumpTruck.BITE_Z[1]) / 2.0, Vector3.BACK)
 	t.lift = 1.0
 	for i in 900:
 		await physics_frame
@@ -1387,6 +1387,84 @@ func _test_sandpit() -> void:
 			wet = maxi(wet, int(clod.kind == Soil.Kind.WET) * main.clods.live.size())
 	d.throttle = 0.0
 	check(wet > 0, "the dozer digs wet dirt at the river")
+	await settle()
+
+
+func _test_jeep() -> void:
+	var j: Jeep = main.jeep
+	var loose: LooseGround = main.terrain.loose
+	check(outward(func() -> PackedVector3Array: return j._model.wheels._wheels[0].mesh.get_faces()) > 0.0, "wheel faces point outwards")
+	var lo := Vector3i(-12, -25, -30)
+	var size := Vector3i(24, 45, 90)
+	var before := volume(lo, size)
+	await place(j, 0, 45, Vector3.FORWARD)
+	var rest := j.global_position
+	await ticks(120)
+	check(j.global_position.distance_to(rest) < 0.15 and j.global_basis.y.y > 0.9, "parked, drifted %.3f in 2 s" % j.global_position.distance_to(rest))
+	j.engine.shift(3)
+	var fastest := [0.0, 1.0]
+	await drive_until(func():
+		fastest[0] = maxf(fastest[0], j.forward_speed())
+		fastest[1] = minf(fastest[1], j.global_basis.y.y)
+		return j.global_position.z < -25.0, 10.0, j)
+	check(fastest[0] > 20.0 and fastest[1] > 0.8, "fast over the hills: %.1f, stayed upright" % fastest[0])
+	j.throttle = -1.0
+	await drive_until(func(): return j.forward_speed() < 0.5, 0.1, j)
+	check(volume(lo, size) == before, "leaves no marks on firm ground")
+
+	await place(j, 0, 45, Vector3.FORWARD)
+	j.engine.shift(3)
+	var lowest := 1.0
+	for i in 300:
+		j.throttle = 1.0
+		j.steer = 1.0 if i / 50 % 2 == 0 else -1.0
+		await physics_frame
+		lowest = minf(lowest, j.global_basis.y.y)
+	j.throttle = 0.0
+	j.steer = 0.0
+	check(lowest > 0.7, "slalom at full speed without rolling over, up at least %.2f" % lowest)
+
+	await place(j, 0, 30, Vector3.FORWARD)
+	j.global_position.y += 5.0
+	await ticks(180)
+	var swing := [INF, -INF]
+	for i in 60:
+		await physics_frame
+		swing = [minf(swing[0], j.global_position.y), maxf(swing[1], j.global_position.y)]
+	check(j.global_basis.y.y > 0.9 and swing[1] - swing[0] < 0.1, "lands from 5 up and settles, still moving %.2f" % (swing[1] - swing[0]))
+
+	fill_bed(func(_x: int, z: int) -> int: return Soil.Kind.SAND if z > 40 else Soil.Kind.WET)
+	var slowest := [INF]
+	await place(j, 27, 47, Vector3.FORWARD)
+	j.engine.shift(2)
+	var time: float = await drive_until(func():
+		if j.global_position.z < 44.0 and j.global_position.z > 36.0:
+			slowest[0] = minf(slowest[0], j.forward_speed())
+		return j.global_position.z < 26.0, 15.0, j)
+	check(time < INF and slowest[0] < 12.0, "sets off in deep sand, through wet dirt and out in %.1f s, down to %.1f of 18" % [time, slowest[0]])
+	for i in 4:
+		await pass_over(j, Vector2(27, 54), 28.0)
+	for gear in 3:
+		await place(j, 27, 38, Vector3.FORWARD)
+		j.engine.shift(gear + 1)
+		time = await drive_until(func(): return j.global_position.z < 26.0, 15.0, j)
+		check(time < INF, "sets off in its own ruts in wet dirt in gear %d, out in %.1f s" % [gear + 1, time])
+	var spot := Vector3(27 + JeepModel.WHEEL_X, 0, 44)
+	check(loose.depth_at(spot) > 1.0, "ruts stay shallow, %.2f of the sand is left" % loose.depth_at(spot))
+
+	for kind: int in WorldMap.SOIL_PILES:
+		var pile: Vector3 = WorldMap.SOIL_PILES[kind]
+		time = await pass_over(j, Vector2(pile.x, pile.y + 11.0), 17.0)
+		check(time < INF, "crossed the pile of %s in %.1f s" % [Soil.NAMES[kind], time])
+	await place(j, WorldMap.RIVER_FORD, -38, Vector3.FORWARD)
+	time = await drive_until(func(): return j.global_position.z < -74.0, 25.0, j)
+	check(time < INF, "crossed the ford in %.1f s" % time)
+	await place(j, WorldMap.RAMP_X.x - 6.0, -76.5, Vector3.RIGHT)
+	time = await drive_until(func(): return j.global_position.x > WorldMap.RAMP_X.y + 6.0, 25.0, j)
+	check(time < INF, "climbed the ramp in %.1f s" % time)
+	await place(j, 30, WorldMap.river_z(30), Vector3.BACK)
+	time = await drive_until(func(): return j.wading == 0.0 and j.global_position.z > WorldMap.river_z(30) + 9.0, 15.0, j)
+	check(time < INF, "climbed out of deep water in %.1f s" % time)
 	await settle()
 
 

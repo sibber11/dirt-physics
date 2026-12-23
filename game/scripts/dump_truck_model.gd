@@ -8,15 +8,11 @@ const WHEEL_X := 2.1
 const WHEEL := 0.95
 const WHEELS_Z: Array[float] = [-3.1, 1.3, 3.4]
 const HINGE := Vector3(0, 2.0, 4.3)
-const STEER_ANGLE := 0.45
 
 ## Tips around its hinge at the back.
 var _bed := Node3D.new()
-## Front wheels first.
-var _wheels: Array[MeshInstance3D] = []
+var wheels: Wheels
 var _poly := LowPoly.new()
-var _rolled := 0.0
-var _turned := 0.0
 
 
 func _init() -> void:
@@ -24,24 +20,15 @@ func _init() -> void:
 	_poly.add(_bed, _box)
 	_bed.position = HINGE
 	add_child(_bed)
-	for z in WHEELS_Z:
-		for side: float in [-1.0, 1.0]:
-			var instance := _poly.add(self, _wheel)
-			instance.position = Vector3(side * WHEEL_X, WHEEL, z)
-			_wheels.append(instance)
+	wheels = Wheels.new(_poly, WHEEL_X, WHEELS_Z, WHEEL, 0.9)
+	add_child(wheels)
 	pose(0.0, 0.0)
 
 
 ## Shows the bed angle and the steering.
 func pose(tip: float, steer: float) -> void:
 	_bed.rotation.x = tip
-	_turned = lerpf(_turned, -steer * STEER_ANGLE, 0.15)
-
-
-func roll(distance: float) -> void:
-	_rolled = fposmod(_rolled + distance / WHEEL, TAU)
-	for i in _wheels.size():
-		_wheels[i].basis = Basis(Vector3.UP, _turned if i < 2 else 0.0) * Basis(Vector3.RIGHT, -_rolled)
+	wheels.steer(steer)
 
 
 func _body() -> void:
@@ -76,8 +63,3 @@ func _box() -> void:
 			_poly.box(Vector3(side * 2.54, 0.9, -5.4 + i * 1.7), Vector3(0.14, 1.5, 0.25), DARK_ORANGE)
 	_poly.box(Vector3(0, 1.1, -5.75), Vector3(4.9, 1.9, 0.18), ORANGE)
 	_poly.box(Vector3(0, 0.8, 0.15), Vector3(4.7, 1.3, 0.14), DARK_ORANGE)
-
-
-func _wheel() -> void:
-	_poly.wheel(0.0, 0.0, 0.0, WHEEL, 0.9, LowPoly.BLACK)
-	_poly.wheel(0.0, 0.0, 0.0, WHEEL * 0.5, 0.96, LowPoly.STEEL)

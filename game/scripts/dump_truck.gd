@@ -117,4 +117,4 @@ func _process(delta: float) -> void:
 	_model.pose(tip, steer)
 	heap.transform = _bed_at() * HEAP_AT
 	if grounded > 0:
-		_model.roll(forward_speed() * delta)
+		_model.wheels.roll(forward_speed() * delta)

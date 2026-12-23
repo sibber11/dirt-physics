@@ -6,14 +6,11 @@ extends RigidBody3D
 const LAYER := 32
 const GRIP := 1.1
 const RESPONSE := 12.0
-const REACH := 0.35
 ## Share of the speed the driver asks for that presses against a bank.
 const SHOVE := 0.6
 const POURS_PER_TICK := 7
 const PRESS_EVERY := 4
-const FIRMNESS := Vector2(0.55, 0.35)
 const PACK_DISTANCE := 5.0
-const SOFT_DRAG := 0.8
 const CRUMBS := 0.25
 ## Room a full heap must have again before it takes more ground.
 const REFILL := 0.4
@@ -21,7 +18,6 @@ const REFILL := 0.4
 const WADING_DRAG := 0.67
 ## Dirt here is radius cubed, as in ClodPool, so a sphere's volume is this many times larger.
 const VOLUME_PER_DIRT := 4.18879
-const RAYS_Z: Array[float] = [-3.2, -1.1, 1.1, 3.2]
 
 ## Driver input, each from -1 to 1.
 var throttle := 0.0
@@ -55,6 +51,12 @@ var outlines: Array[Rect2] = []
 ## Distance from the middle to the tracks or wheels.
 var side_x := 2.25
 var turn_radius := 9.0
+var rays_z: Array[float] = [-3.2, -1.1, 1.1, 3.2]
+var suspension := 0.35
+var damping := 14.0
+var firmness := Vector2(0.55, 0.35)
+var soft_drag := 0.8
+var travel := PackedFloat32Array()
 
 var _terrain: DirtTerrain
 var _clods: ClodPool
@@ -269,27 +271,32 @@ func _physics_process(delta: float) -> void:
 func _drive() -> void:
 	var up := global_basis.y
 	wading = Water.depth_at(global_position)
-	var target := _target_speed() / (1.0 + WADING_DRAG * wading + SOFT_DRAG * softness)
+	var target := _target_speed() / (1.0 + WADING_DRAG * wading + soft_drag * softness)
 	var spin := _target_spin()
-	var share := mass / (RAYS_Z.size() * 2.0)
+	var share := mass / (rays_z.size() * 2.0)
 	var center := global_transform * center_of_mass
 	var space := get_world_3d().direct_space_state
 	grounded = 0
 	_feet = [[], []]
+	travel.resize(rays_z.size() * 2)
 	for side: float in [-1.0, 1.0]:
-		for z in RAYS_Z:
+		for i in rays_z.size():
+			var z := rays_z[i]
+			var wheel := i * 2 + int(side > 0.0)
+			travel[wheel] = -suspension
 			var foot := global_transform * Vector3(side * side_x, 0, z)
-			var query := PhysicsRayQueryParameters3D.create(foot + up * 1.6, foot - up * REACH, DirtTerrain.LAYER)
+			var query := PhysicsRayQueryParameters3D.create(foot + up * 1.6, foot - up * suspension, DirtTerrain.LAYER)
 			var hit := space.intersect_ray(query)
 			if hit.is_empty() or up.dot(hit.normal) < 0.2:
 				continue
 			grounded += 1
+			travel[wheel] = clampf(up.dot(hit.position - foot), -suspension, suspension)
 			_feet[int(side > 0.0)].append(hit.position)
 			var arm: Vector3 = hit.position - center
 			var velocity := linear_velocity + angular_velocity.cross(arm)
 			var normal: Vector3 = hit.normal
-			var squeeze := minf(REACH + up.dot(hit.position - foot), 1.2)
-			var support := maxf(0.0, share * (_gravity * squeeze / REACH - 14.0 * velocity.dot(normal)))
+			var squeeze := minf(suspension + up.dot(hit.position - foot), 1.2)
+			var support := maxf(0.0, share * (_gravity * squeeze / suspension - damping * velocity.dot(normal)))
 			support = minf(support, share * _gravity * 5.0)
 			var wanted := forward().slide(normal).normalized() * target + (up * spin).cross(arm)
 			var pull := (wanted - velocity).slide(normal) * RESPONSE + (Vector3.UP * _gravity).slide(normal)
@@ -297,17 +304,17 @@ func _drive() -> void:
 			apply_force(normal * support + pull, hit.position - global_position)
 
 
-func _measure_softness(firmness: float) -> void:
+func _measure_softness(limit: float) -> void:
 	softness = 0.0
 	for side in _feet:
 		for foot: Vector3 in side:
-			softness += _terrain.loose.softness_at(foot, firmness) / (RAYS_Z.size() * 2.0)
+			softness += _terrain.loose.softness_at(foot, limit) / (rays_z.size() * 2.0)
 
 
 func _press_ground(delta: float) -> void:
-	var firmness := FIRMNESS.x + FIRMNESS.y * (clampf(load_dirt / capacity, 0.0, 1.0) if capacity > 0.0 else 0.0)
+	var limit := firmness.x + firmness.y * (clampf(load_dirt / capacity, 0.0, 1.0) if capacity > 0.0 else 0.0)
 	var share := 1.0 - exp(-linear_velocity.length() * delta / PACK_DISTANCE)
-	_measure_softness(firmness)
+	_measure_softness(limit)
 	for i in 2:
 		var feet: Array[Vector3] = []
 		feet.assign(_feet[i])
@@ -320,7 +327,7 @@ func _press_ground(delta: float) -> void:
 		if forward_speed() < 0.0:
 			feet.reverse()
 			ahead = -ahead
-		_crumbs += _terrain.loose.press(feet, out, ahead, firmness, share)
+		_crumbs += _terrain.loose.press(feet, out, ahead, limit, share)
 		if _crumbs > CRUMBS and _clods.can_loosen():
 			var edge := feet[0] + out * LooseGround.RIM.x + Vector3.UP * 0.4
 			rut_dirt += _crumbs / VOLUME_PER_DIRT

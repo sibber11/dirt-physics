@@ -19,7 +19,8 @@ var dozer := Dozer.new()
 var truck := DumpTruck.new()
 var loader := Loader.new()
 var roller := Roller.new()
-var vehicles: Array[Vehicle] = [dozer, truck, loader, roller]
+var jeep := Jeep.new()
+var vehicles: Array[Vehicle] = [dozer, truck, loader, roller, jeep]
 ## The one being driven, or driven last.
 var vehicle: Vehicle = dozer
 var player := Player.new()
@@ -87,6 +88,7 @@ func _build_world() -> void:
 	truck.setup(terrain, clods, _parked(WorldMap.TRUCK_START))
 	loader.setup(terrain, clods, _parked(WorldMap.LOADER_START))
 	roller.setup(terrain, clods, _parked(WorldMap.ROLLER_START))
+	jeep.setup(terrain, clods, _parked(WorldMap.JEEP_START))
 	for each in vehicles:
 		add_child(each)
 	player.setup(terrain, _parked(WorldMap.PLAYER_START))

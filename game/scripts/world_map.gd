@@ -31,6 +31,7 @@ const DOZER_START := Vector2(18, 16)
 const TRUCK_START := Vector2(30, 24)
 const LOADER_START := Vector2(30, 10)
 const ROLLER_START := Vector2(17.5, 31)
+const JEEP_START := Vector2(8, 28)
 ## Behind the dozer, close enough to get in and inside the ground kept clear of shrubs around it.
 const PLAYER_START := Vector2(13.5, 23)
 const LOOSE_BED := Rect2(21, 32, 12, 16)
@@ -145,7 +146,7 @@ static func _steps(t: float) -> float:
 
 ## Distance to the nearest parked vehicle's place.
 static func start_distance(at: Vector2) -> float:
-	return [DOZER_START, TRUCK_START, LOADER_START, ROLLER_START].map(at.distance_to).min()
+	return [DOZER_START, TRUCK_START, LOADER_START, ROLLER_START, JEEP_START].map(at.distance_to).min()
 
 
 ## Steepness of the untouched ground, rise over run.
