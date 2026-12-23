@@ -48,7 +48,7 @@ func _init() -> void:
 	side_x = DumpTruckModel.WHEEL_X
 	turn_radius = 9.0
 	engine.top_speed = [7.0, 12.0, 17.0]
-	# A full bed is slow in third gear but never stalls the engine.
+	# A full bed is slow in third gear but never bogs down the engine.
 	engine.pull = [36.0, 18.0, 12.0]
 	outlines = [Rect2(-2.7, -4.6, 5.4, 9.2)]
 	_add_box(self, Vector3(0, 1.6, 0), Vector3(4.2, 1.1, 8.8))
@@ -60,7 +60,7 @@ func _init() -> void:
 
 
 func help() -> String:
-	return "WASD drive   hold E load from behind   hold Q tip the bed   X flip upright   1 2 3 gears   G start engine"
+	return "WASD drive   hold E load from behind   hold Q tip the bed   X flip upright   1 2 3 gears"
 
 
 func status() -> String:

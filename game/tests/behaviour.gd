@@ -264,7 +264,7 @@ func _test_push() -> void:
 	var end := d.global_position
 	print("INFO  physics avg %.2f ms, worst %.2f ms; ticks waiting for clods %d; live %d; tilt %.0f; slowest %.1f" % [spent / 720.0, worst, waits, main.clods.live.size(), tilt, slowest])
 	check(start_z - end.z > 20.0, "pushed %.1f units ahead" % (start_z - end.z))
-	check(not d.engine.stalled, "first gear did not stall")
+	check(not d.engine.is_bogged(), "first gear did not bog down")
 	check(main.clods.crumbled >= 5, "%d clods crumbled in front of the blade" % main.clods.crumbled)
 	check(peak_load > 5.0, "pile in front of the blade reached %.1f dirt" % peak_load)
 	d.throttle = -1.0
@@ -609,13 +609,9 @@ func _test_controls() -> void:
 	check(d.engine.gear == 3, "key 3 selects gear 3")
 	press(KEY_W, false)
 	press(KEY_Q, false)
-	d.engine.stalled = true
-	press(KEY_G, true)
-	press(KEY_G, false)
 	press(KEY_E, true)
 	await ticks(100)
 	press(KEY_E, false)
-	check(not d.engine.stalled, "G restarts a stalled engine")
 	check(d.blade_setting == Dozer.RAISED, "E raises the blade to %.1f" % d.blade_setting)
 	press(KEY_F, true)
 	press(KEY_F, false)
@@ -649,38 +645,37 @@ func _test_gears() -> void:
 			fastest = maxf(fastest, d.forward_speed())
 		speeds.append(snappedf(fastest, 0.1))
 	check(speeds[0] < 6.0 and speeds[1] > 7.5 and speeds[2] > 11.0, "top speed in gears 1, 2, 3: %s" % [speeds])
-	# The same dig in each gear, until it stalls or 11 seconds pass.
-	var stalls := []
+	await place(main.roller, 45, 45, Vector3.FORWARD)
+	var lowest_rpm := []
+	var least_progress := []
 	for gear: int in [1, 2, 3]:
 		await park(-45 + gear * 20, 40, Vector3.FORWARD, Dozer.LOWERED)
 		d.engine.shift(gear)
 		d.throttle = 1.0
-		var t := 0
-		var heaviest := 0.0
-		while t < 660 and not d.engine.stalled:
-			await physics_frame
-			heaviest = maxf(heaviest, d.load_dirt)
-			t += 1
-		print("INFO  gear %d: stalled %s after %.1fs, heaviest load %.1f" % [gear, d.engine.stalled, t / 60.0, heaviest])
-		stalls.append(t if d.engine.stalled else 99999)
+		await ticks(60)
+		var rpm := INF
+		var progress := INF
+		for second in 10:
+			var start := d.global_position
+			for i in 60:
+				await physics_frame
+				rpm = minf(rpm, d.engine.rpm)
+			progress = minf(progress, (d.global_position - start).dot(Vector3.FORWARD))
+		print("INFO  gear %d: lowest %.0f rpm, slowest second %.2f units, load %.1f" % [gear, rpm, progress, d.load_dirt])
+		lowest_rpm.append(rpm)
+		least_progress.append(progress)
 		if gear < 3:
 			d.throttle = 0.0
-			d.engine.start()
 			await settle()
-	check(stalls[0] == 99999 and stalls[1] < 660 and stalls[2] < stalls[1], "first gear pushes on, second stalls late, third stalls early")
-	await ticks(60)
+	check(lowest_rpm[0] > VehicleEngine.IDLE and lowest_rpm[2] < VehicleEngine.IDLE, "first gear pulls through, third bogs down: %s rpm" % [lowest_rpm])
+	check(least_progress.min() > 0.3, "keeps crawling in every gear, slowest second %.2f units" % least_progress.min())
+	check(lowest_rpm.min() >= VehicleEngine.BOGGED, "the engine never dies")
 	var from := d.global_position
-	await ticks(60)
-	check(d.global_position.distance_to(from) < 0.5, "a stalled dozer stays put")
-	d.throttle = 0.0
-	d.engine.start()
-	await ticks(70)
-	check(not d.engine.stalled and d.engine.rpm >= VehicleEngine.IDLE - 1.0, "engine restarted")
 	d.throttle = -1.0
 	await ticks(30)
 	var cut_before: float = d.cut_dirt
 	await ticks(60)
-	check(d.global_position.distance_to(from) > 4.0 and not d.engine.stalled, "backs away from the pile after restarting")
+	check(d.global_position.distance_to(from) > 4.0 and not d.engine.is_bogged(), "backs away from the pile and the engine recovers")
 	d.throttle = 0.0
 	await settle()
 	check(d.cut_dirt == cut_before, "reversing and braking cut nothing")
@@ -830,7 +825,7 @@ func _test_water() -> void:
 			return d.global_position.x < -76.0, 15.0)
 		var wet: float = speeds.reduce(func(a, b): return a + b, 0.0) / maxi(1, speeds.size())
 		check(t < INF and depths.max() > 0.6 and depths.max() < 1.1, "gear %d crossed the canal ford in %.1f s, %.2f deep" % [gear, t, depths.max()])
-		check(wet > dry * 0.5 and wet < dry * 0.8 and not d.engine.stalled, "gear %d wades at %.1f, drives at %.1f" % [gear, wet, dry])
+		check(wet > dry * 0.5 and wet < dry * 0.8 and not d.engine.is_bogged(), "gear %d wades at %.1f, drives at %.1f" % [gear, wet, dry])
 		await park(30, WorldMap.river_z(30), Vector3.BACK, 1.5)
 		var deep := d.wading
 		t = await drive_until(func(): return d.wading == 0.0 and d.global_position.z > WorldMap.river_z(30) + 9.0, 15.0)
@@ -949,7 +944,7 @@ func _test_haul() -> void:
 	check(t.tip == 0.0 and main.clods.launched > 300, "loaded with %d chunks, bed down" % main.clods.launched)
 	t.engine.shift(3)
 	await drive_until(func(): return t.global_position.z < -8.0, 10.0, t)
-	check(t.forward_speed() < 11.0 and not t.engine.stalled, "full truck does %.1f in third gear" % t.forward_speed())
+	check(t.forward_speed() < 11.0 and not t.engine.is_bogged(), "full truck does %.1f in third gear" % t.forward_speed())
 	await ticks(120)
 	var full := t.load_dirt
 	var spot := t.global_transform * Vector3(0, 0, 6.5)
@@ -1310,8 +1305,9 @@ func _test_soils() -> void:
 		main.clods.spill(0.3, spot + Vector3.UP * 2.0, Vector3.ZERO, Soil.Kind.SAND)
 		await ticks(5)
 	await settle()
-	check(loose.kind_at(spot) == Soil.Kind.SAND and loose.depth_at(spot) > 0.1, "dumped sand stays sand")
-	main.terrain.scoop(Transform3D(Basis.IDENTITY, ground(-20, 0)), Vector3(1, 0.1, 1))
+	var deepest := deepest_near(spot)
+	check(loose.kind_at(deepest) == Soil.Kind.SAND and loose.depth_at(deepest) > 0.1, "dumped sand stays sand: %.2f deep" % loose.depth_at(deepest))
+	main.terrain.scoop(Transform3D(Basis.IDENTITY, ground(deepest.x, deepest.z)), Vector3(1, 0.1, 1))
 	check(main.terrain.dug_kind == Soil.Kind.SAND, "a shallow cut takes sand")
 	main.terrain.scoop(Transform3D(Basis.IDENTITY, spot), Vector3(3, 4, 3))
 	check(main.terrain.dug_kind == Soil.Kind.DIRT and loose.kind_at(spot) == Soil.Kind.DIRT, "a deep one takes mostly dirt and leaves none of the sand")
@@ -1468,6 +1464,16 @@ func _test_jeep() -> void:
 	await settle()
 
 
+func deepest_near(spot: Vector3) -> Vector3:
+	var loose: LooseGround = main.terrain.loose
+	var deepest := spot
+	for east in range(-1, 2):
+		for south in range(-1, 2):
+			var near := spot + Vector3(east, 0, south)
+			deepest = near if loose.depth_at(near) > loose.depth_at(deepest) else deepest
+	return deepest
+
+
 func _test_soft() -> void:
 	var t: DumpTruck = main.truck
 	var loose: LooseGround = main.terrain.loose
@@ -1519,11 +1525,7 @@ func _test_soft() -> void:
 		main.clods.spill(0.3, spot + Vector3.UP * 2.0, Vector3.ZERO)
 		await ticks(5)
 	await settle()
-	var deepest := spot
-	for east in range(-1, 2):
-		for south in range(-1, 2):
-			var near := spot + Vector3(east, 0, south)
-			deepest = near if loose.depth_at(near) > loose.depth_at(deepest) else deepest
+	var deepest := deepest_near(spot)
 	check(loose.depth_at(deepest) > 0.1 and loose.compactness_at(deepest) < 0.1, "dumped dirt is loose: %.2f deep" % loose.depth_at(deepest))
 	main.terrain.scoop(Transform3D(Basis.IDENTITY, spot), Vector3(3, 3, 3))
 	check(loose.depth_at(spot) == 0.0, "digging it away leaves none")

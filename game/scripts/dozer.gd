@@ -55,7 +55,7 @@ func _target_speed() -> float:
 
 
 func help() -> String:
-	return "WASD drive   Q lower blade   E raise blade   X flip upright   1 2 3 gears   G start engine"
+	return "WASD drive   Q lower blade   E raise blade   X flip upright   1 2 3 gears"
 
 
 func status() -> String:

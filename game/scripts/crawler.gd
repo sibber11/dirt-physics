@@ -32,7 +32,7 @@ func flip_upright() -> void:
 ## Tracks turn on the spot, slower with a heavy load.
 func _target_spin() -> float:
 	var push := clampf(load_dirt / FULL_LOAD, 0.0, 1.0)
-	return 0.0 if engine.stalled else -steer * TURN_SPEED * (1.0 - 0.4 * push)
+	return -steer * TURN_SPEED * (1.0 - 0.4 * push)
 
 
 ## Average height of the ground at `z` above the bottom of the tracks, or -INF if there is none.

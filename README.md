@@ -28,7 +28,8 @@ hurt. B detonates the dynamite. V switches to a free camera and back. The body i
 
 Dozer: F gets in when you stand next to a vehicle, and out again. WASD drives, Q/E lowers or raises the blade, X flips it upright. Lowered digs,
 level spreads, raised only pushes, but still breaks a bank it is driven into. The blade turns terrain into clods, so it needs free clods to dig.
-Gears are 1 (slow, strong), 2 and 3 (fast, weak). Too much dirt for the gear stalls the engine; G restarts it.
+Gears are 1 (slow, strong), 2 and 3 (fast, weak). Too much dirt for the gear bogs the engine down to a crawl;
+it recovers when you back up, drop some dirt or use a lower gear.
 Slabs and lumps crumble while they are pushed.
 
 Breaking ground: anything heavy that hits the ground hard enough breaks it into loose clods: vehicles ramming a

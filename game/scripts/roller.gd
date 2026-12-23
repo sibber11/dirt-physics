@@ -24,7 +24,7 @@ func _init() -> void:
 
 
 func help() -> String:
-	return "WASD drive over loose dirt to flatten and pack it   X flip upright   1 2 3 gears   G start engine"
+	return "WASD drive over loose dirt to flatten and pack it   X flip upright   1 2 3 gears"
 
 
 func status() -> String:

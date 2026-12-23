@@ -124,10 +124,8 @@ func status() -> String:
 
 
 func engine_text() -> String:
-	if engine.is_starting():
-		return "engine starting..."
-	if engine.stalled:
-		return "ENGINE STALLED: press G. Back up, raise the blade or use a lower gear"
+	if engine.is_bogged():
+		return "ENGINE BOGGED DOWN: back up, drop some dirt or use a lower gear"
 	var strain := engine.strain(load_dirt)
 	var text := "gear %d   engine %.0f rpm   load %.0f%%" % [engine.gear, engine.rpm, strain * 100.0]
 	return text + ("   TOO HEAVY FOR THIS GEAR" if throttle > 0.0 and strain > 1.1 else "")

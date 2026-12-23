@@ -62,7 +62,7 @@ func _init() -> void:
 
 
 func help() -> String:
-	return "WASD drive   Q lower bucket   E raise bucket   hold C tip it out   X flip upright   1 2 3 gears   G start engine"
+	return "WASD drive   Q lower bucket   E raise bucket   hold C tip it out   X flip upright   1 2 3 gears"
 
 
 func status() -> String:
