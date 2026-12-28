@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll, soils, sandpit, jeep. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll, soils, sandpit, jeep, melt. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -1739,6 +1739,53 @@ func _test_onfoot() -> void:
 	await ticks(5)
 	check(not main.flying and cam.global_position.distance_to(p.global_position) < 18.0, "V again returns to the player")
 	await settle()
+
+
+func _test_melt() -> void:
+	var clods: ClodPool = main.clods
+	var from := Vector3i(-40, -26, -40)
+	var size := Vector3i(80, 56, 80)
+	var before := volume(from, size)
+	for clod in clods.take(200):
+		clods.launch(clod, Vector3(randf_range(-20, 20), randf_range(12, 18), randf_range(-20, 20)), Vector3.ZERO)
+	var heights := {}
+	var jumps := []
+	var shrunk := 0
+	var passed := 0
+	while not clods.is_settled() and passed < 1200:
+		await physics_frame
+		passed += 1
+		var now := {}
+		for mound: ClodPool.Mound in clods._growing:
+			now[mound] = ground(mound.ground.x, mound.ground.z).y
+			if heights.has(mound):
+				jumps.append((now[mound] - heights[mound]) / mound.radius)
+		heights = now
+		for clod: ClodPool.Clod in clods._all.values():
+			if clod.queued and clod.body.visible and clod.body.freeze and clod.mesh.scale.x < clod.radius * 0.99:
+				var pos := clod.body.global_position
+				shrunk += int(pos.y - ground(pos.x, pos.z).y < clod.radius + 0.5)
+	jumps = jumps.filter(func(jump: float) -> bool: return jump > 0.001)
+	jumps.sort()
+	var usual: float = jumps[jumps.size() / 2]
+	var high: float = jumps[int(jumps.size() * 0.95)]
+	check(usual < 0.2 and high < 0.5, "mounds rise gently, %.2f of their size in a tick, 95%% below %.2f" % [usual, high])
+	check(shrunk == 0, "clods on the ground keep their size while they sink, %d seen shrinking" % shrunk)
+	var carried: float = (clods.dirt_returned - main.breaker.dirt_broken) * Vehicle.VOLUME_PER_DIRT
+	var gained := volume(from, size) - before
+	check(absf(gained - carried) < 0.02 * carried, "clods carried %.1f, ground gained %.1f, %.2f owed" % [carried, gained, -clods._surplus * Vehicle.VOLUME_PER_DIRT])
+
+	var spot := ground(0, 25)
+	clods.dirt_launched += 1.0
+	clods._deposit(spot, 1.0, Soil.Kind.DIRT)
+	await ticks(16)
+	check(clods._growing.size() == 1, "a mound is still growing after 16 ticks")
+	main.terrain.scoop(Transform3D(Basis.IDENTITY, spot), Vector3(3, 2, 3))
+	check(clods._growing.is_empty(), "cutting the ground stops the mound")
+	var cut := volume(Vector3i(spot) - Vector3i(5, 5, 5), Vector3i(10, 12, 10))
+	await ticks(60)
+	var later := volume(Vector3i(spot) - Vector3i(5, 5, 5), Vector3i(10, 12, 10))
+	check(absf(later - cut) < 0.01, "and the hole is not filled again, %.2f came back" % (later - cut))
 
 
 ## Keys are handled once per drawn frame, which can take many ticks on a busy machine.

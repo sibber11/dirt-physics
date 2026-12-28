@@ -61,6 +61,10 @@ const CHUNK_RADIUS := LUMP_RADIUS
 const LOOSE_PER_TICK := 12
 ## Broken dirt still waiting to become clods. Past this no more ground breaks.
 const MAX_LOOSE := 6.0
+const MOUND_STEPS := 16
+const TALLEST_MOUND_STEPS := 22
+const TICKS_PER_MOUND_STEP := 2
+const MOUND_FILLED := 0.95
 
 class Clod:
 	var index: int
@@ -90,6 +94,21 @@ class Loose:
 	var velocity: Vector3
 	var limit: float
 	var kind: int
+
+class Mound:
+	var ground: Vector3
+	var normal: Vector3
+	var radius: float
+	var kind: int
+	var wanted: float
+	var added := 0.0
+	var steps := 0
+
+	func is_grown() -> bool:
+		return added >= wanted * MOUND_FILLED or steps >= TALLEST_MOUND_STEPS
+
+	func area() -> AABB:
+		return AABB(ground, Vector3.ZERO).grow(radius * 1.7)
 
 class Heap:
 	var clods: Array[Clod] = []
@@ -133,6 +152,8 @@ var _queue: Array[Clod] = []
 ## [clod, position, velocity] still to be launched.
 var _pending: Array[Array] = []
 var _heaps := {}
+var _growing: Array[Mound] = []
+var _ticks_to_mound_step := TICKS_PER_MOUND_STEP
 var _batch_timer := 0.0
 var _last_load := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -141,6 +162,7 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 func setup(ground: DirtTerrain, dirt_material: Material, limit: int) -> void:
 	terrain = ground
 	material = dirt_material
+	terrain.cut.connect(_stop_mounds_in)
 	capacity = limit
 	_shapes = ClodShapes.new(material)
 	_physics_material.friction = 0.95
@@ -228,7 +250,7 @@ func available() -> int:
 
 ## True once every clod has turned back into terrain.
 func is_settled() -> bool:
-	return riding == 0 and _loose.is_empty() and _pending.is_empty() and live.is_empty() and _heaps.is_empty()
+	return riding == 0 and _loose.is_empty() and _pending.is_empty() and live.is_empty() and _heaps.is_empty() and _growing.is_empty()
 
 
 ## Takes up to `count` idle clods in natural proportions, biggest first.
@@ -513,6 +535,7 @@ func _physics_process(delta: float) -> void:
 				_queue.append(clod)
 	for heap: Heap in _heaps.values():
 		heap.age += delta
+	_grow_mounds()
 	_batch_timer += delta
 	if _batch_timer >= BATCH_INTERVAL:
 		_batch_timer = 0.0
@@ -609,16 +632,56 @@ func _deposit(pos: Vector3, dirt: float, kind: int) -> void:
 		if not hit.is_empty():
 			surface = hit.position
 			normal = hit.normal
-	_surplus += terrain.deposit(surface, normal, radius, kind) / Vehicle.VOLUME_PER_DIRT - dirt
+	_surplus += wanted - dirt
+	var mound := Mound.new()
+	mound.ground = surface
+	mound.normal = normal
+	mound.radius = radius
+	mound.kind = kind
+	mound.wanted = wanted
+	_growing.append(mound)
 
 
-## Shrinks a merged clod into the new ground, hiding the few frames the terrain needs to rebuild.
+func _grow_mounds() -> void:
+	_ticks_to_mound_step -= 1
+	if _ticks_to_mound_step > 0:
+		return
+	_ticks_to_mound_step = TICKS_PER_MOUND_STEP
+	for i in range(_growing.size() - 1, -1, -1):
+		var mound := _growing[i]
+		mound.steps += 1
+		var height := mound.radius * mound.steps / MOUND_STEPS
+		mound.added += terrain.raise_mound(mound.ground, mound.normal, mound.radius, height, mound.kind) / Vehicle.VOLUME_PER_DIRT
+		if mound.is_grown():
+			_finish_mound(i)
+
+
+func _finish_mound(index: int) -> void:
+	var mound: Mound = _growing.pop_at(index)
+	_surplus += mound.added - mound.wanted
+	terrain.changed.emit(mound.ground, mound.radius * 1.55)
+
+
+func _stop_mounds_in(area: AABB) -> void:
+	for i in range(_growing.size() - 1, -1, -1):
+		if _growing[i].area().intersects(area):
+			_finish_mound(i)
+
+
 func _sink(clod: Clod) -> void:
 	merged += 1
-	var tween := create_tween()
-	tween.tween_interval(0.1)
-	tween.tween_property(clod.mesh, "scale", Vector3.ONE * clod.radius * 0.05, 0.25)
+	var tween := create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	if _rests_on_ground(clod):
+		var seconds := float(MOUND_STEPS * TICKS_PER_MOUND_STEP) / Engine.physics_ticks_per_second
+		var buried := clod.body.global_position.y - clod.radius * 2.0
+		tween.tween_property(clod.body, "global_position:y", buried, seconds)
+	else:
+		tween.tween_property(clod.mesh, "scale", Vector3.ONE * clod.radius * 0.05, 0.25)
 	tween.tween_callback(_release.bind(clod))
+
+
+func _rests_on_ground(clod: Clod) -> bool:
+	return terrain.distance_at(clod.body.global_position) < clod.radius + 0.5
 
 
 func _release(clod: Clod) -> void:

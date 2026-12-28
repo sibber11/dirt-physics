@@ -4,6 +4,7 @@ extends VoxelTerrain
 
 ## Dirt was dug from or dumped on the ground within `radius` of `center`.
 signal changed(center: Vector3, radius: float)
+signal cut(area: AABB)
 
 const LAYER := 1
 const HALF := 96
@@ -68,6 +69,7 @@ func carve(center: Vector3, radius: float) -> void:
 	_remove_crumbs(center, ceili(radius) + 5)
 	loose.clear(center, radius)
 	changed.emit(center, radius * 1.15)
+	cut.emit(AABB(center, Vector3.ZERO).grow(radius * 1.15))
 
 
 ## Removes the dirt inside a box and returns its volume. Nothing below the bedrock is cut.
@@ -99,6 +101,7 @@ func scoop(frame: Transform3D, half: Vector3) -> float:
 		dug_kind = mix.main()
 		tool.paste(origin, buffer, 1 << VoxelBuffer.CHANNEL_SDF)
 		changed.emit(frame.origin, half.x)
+		cut.emit(frame * AABB(-half, half * 2.0))
 	return volume
 
 
@@ -167,12 +170,18 @@ static func _find_crumbs(buffer: VoxelBuffer, size: int) -> Array[Vector3i]:
 ## These ratios give the cap about the same volume as a ball of the clod's radius on flat ground,
 ## and more on top of a pile. Returns the volume it really added.
 func deposit(ground: Vector3, normal: Vector3, clod_radius: float, kind := Soil.Kind.DIRT) -> float:
-	var center := ground - normal * clod_radius * 0.7
-	var before := _columns_around(center, clod_radius * 1.7)
-	tool.mode = VoxelTool.MODE_ADD
-	tool.do_sphere(center, clod_radius * 1.7)
+	var added := raise_mound(ground, normal, clod_radius, clod_radius, kind)
 	changed.emit(ground, clod_radius * 1.55)
-	var after := _columns_around(center, clod_radius * 1.7)
+	return added
+
+
+func raise_mound(ground: Vector3, normal: Vector3, clod_radius: float, height: float, kind: int) -> float:
+	var center := ground - normal * clod_radius * 0.7
+	var radius := clod_radius * 0.7 + height
+	var before := _columns_around(center, radius)
+	tool.mode = VoxelTool.MODE_ADD
+	tool.do_sphere(center, radius)
+	var after := _columns_around(center, radius)
 	var added := 0.0
 	for at: Vector2i in after:
 		loose.shift(at.x, at.y, after[at] - before[at], kind)
