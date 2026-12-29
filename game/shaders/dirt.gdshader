@@ -21,6 +21,7 @@ uniform vec3 grass_dark = vec3(0.045, 0.092, 0.016);
 uniform vec3 grass_light = vec3(0.125, 0.19, 0.038);
 instance uniform float tint = 1.0;
 instance uniform float kind = 0.0;
+instance uniform float melt = 0.0;
 
 varying vec3 p;
 varying vec3 n;
@@ -31,6 +32,13 @@ void vertex() {
 		p = VERTEX * 1.5 + vec3(tint * 40.0);
 		n = NORMAL;
 		dry = COLOR.r;
+		if (melt > 0.0) {
+			mat3 turned = mat3(MODEL_MATRIX);
+			float size_squared = dot(turned[0], turned[0]);
+			vec3 squash = vec3(1.0 + 0.35 * melt, 1.0 - 0.8 * melt, 1.0 + 0.35 * melt);
+			VERTEX = (turned * VERTEX * squash) * turned / size_squared;
+			NORMAL = normalize((turned * NORMAL / squash) * turned);
+		}
 	} else {
 		p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		n = normalize(MODEL_NORMAL_MATRIX * NORMAL);
@@ -109,9 +117,12 @@ void fragment() {
 		vec2 ragged = (vec2(fine, specks) - 0.5) * 1.6;
 		soil = int(texture(ground_kind, at + texel.xx * 0.5 + ragged * texel.x).b + 0.5);
 		dryness = kept;
+	} else {
+		dryness *= 1.0 - melt;
+		loose = melt;
 	}
 	vec3 col = mix(DAMP[soil], DRY[soil], clamp(dryness * (0.7 + 0.6 * coarse), 0.0, 1.0));
-	ALBEDO = col * tint * (0.45 + 0.7 * fine + 0.45 * specks);
+	ALBEDO = col * mix(tint, 1.0, melt) * (0.45 + 0.7 * fine + 0.45 * specks);
 	ALBEDO *= mix(1.0, 0.5 + 0.55 * smoothstep(0.35, 0.65, specks), loose);
 	if (soil == 3) {
 		ALBEDO *= 0.55 + 0.9 * smoothstep(0.4, 0.6, specks);

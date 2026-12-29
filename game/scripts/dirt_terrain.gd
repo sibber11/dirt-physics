@@ -11,6 +11,9 @@ const HALF := 96
 const BOTTOM := -32
 const HEIGHT := 64
 const BEDROCK := -26.0
+const MOUND_SLOPE := 0.5
+const MOUND_EDGE := 1.3
+const MOUND_DEPTH := 4.0
 
 var tool: VoxelTool
 var loose := LooseGround.new(self)
@@ -166,43 +169,94 @@ static func _find_crumbs(buffer: VoxelBuffer, size: int) -> Array[Vector3i]:
 	return crumbs
 
 
-## Adds a clod's worth of dirt as a low mound: the cap of a larger, sunken sphere.
-## These ratios give the cap about the same volume as a ball of the clod's radius on flat ground,
-## and more on top of a pile. Returns the volume it really added.
-func deposit(ground: Vector3, normal: Vector3, clod_radius: float, kind := Soil.Kind.DIRT) -> float:
-	var added := raise_mound(ground, normal, clod_radius, clod_radius, kind)
-	changed.emit(ground, clod_radius * 1.55)
-	return added
+static func mound_reach(radius: float, kind: int) -> float:
+	return maxf(1.0, radius * pow(16.0 / (3.0 * MOUND_SLOPE * Soil.REPOSE[kind]), 1.0 / 3.0) * MOUND_EDGE)
 
 
-func raise_mound(ground: Vector3, normal: Vector3, clod_radius: float, height: float, kind: int) -> float:
-	var center := ground - normal * clod_radius * 0.7
-	var radius := clod_radius * 0.7 + height
-	var before := _columns_around(center, radius)
-	tool.mode = VoxelTool.MODE_ADD
-	tool.do_sphere(center, radius)
-	var after := _columns_around(center, radius)
-	var added := 0.0
-	for at: Vector2i in after:
-		loose.shift(at.x, at.y, after[at] - before[at], kind)
-		added += after[at] - before[at]
-	return added
-
-
-func _columns_around(center: Vector3, radius: float) -> Dictionary[Vector2i, float]:
-	var from := Vector3i((center - Vector3.ONE * (radius + 0.5)).floor())
-	var size := Vector3i((center + Vector3.ONE * (radius + 0.5)).ceil()) - from + Vector3i.ONE
+func raise_mound(ground: Vector3, radius: float, volume: float, kind: int) -> float:
+	var reach := mound_reach(radius, kind)
+	var curve := MOUND_SLOPE * Soil.REPOSE[kind] * MOUND_EDGE / (2.0 * reach)
+	var from := Vector3i((ground - Vector3(reach, MOUND_DEPTH, reach)).floor())
+	var size := Vector3i((ground + Vector3(reach, MOUND_DEPTH, reach)).ceil()) - from + Vector3i.ONE
 	var buffer := VoxelBuffer.new()
 	buffer.create(size.x, size.y, size.z)
 	tool.copy(from, buffer, 1 << VoxelBuffer.CHANNEL_SDF, false)
-	var columns: Dictionary[Vector2i, float] = {}
+	var tops: Array[Vector3] = []
 	for z in size.z:
 		for x in size.x:
-			var total := 0.0
-			for y in size.y:
-				total += filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF))
-			columns[Vector2i(from.x + x, from.z + z)] = total
-	return columns
+			if Vector2(from.x + x - ground.x, from.z + z - ground.z).length_squared() > reach * reach:
+				continue
+			var top := _top_of_column(buffer, x, z, roundi(ground.y) - from.y + 1)
+			if top > -INF:
+				tops.append(Vector3(x, top, z))
+	var lean := _lean_of(tops)
+	lean *= clampf(1.0 - lean.length() / Soil.REPOSE[kind], 0.0, 1.0)
+	var columns: Array[Vector3] = []
+	for top in tops:
+		var away := Vector2(from.x + top.x - ground.x, from.z + top.z - ground.z)
+		columns.append(Vector3(top.y + away.length_squared() * curve - lean.dot(away), top.x, top.z))
+	columns.sort()
+	var level := _fill_level(columns, volume)
+	var added := 0.0
+	for column in columns:
+		if column.x >= level:
+			break
+		var x := int(column.y)
+		var z := int(column.z)
+		var away := Vector2(from.x + x - ground.x, from.z + z - ground.z)
+		var rise := _raise_column(buffer, x, z, column.x - away.length_squared() * curve + lean.dot(away), minf(level - column.x, 1.0))
+		loose.shift(from.x + x, from.z + z, rise, kind)
+		added += rise
+	if added > 0.0:
+		tool.paste(from, buffer, 1 << VoxelBuffer.CHANNEL_SDF)
+	return added
+
+
+static func _lean_of(tops: Array[Vector3]) -> Vector2:
+	var middle := Vector3.ZERO
+	for top in tops:
+		middle += top / tops.size()
+	var spread := Vector2.ZERO
+	var climb := Vector2.ZERO
+	for top in tops:
+		var away := top - middle
+		spread += Vector2(away.x * away.x, away.z * away.z)
+		climb += Vector2(away.x, away.z) * away.y
+	return climb / spread if spread.x > 0.0 and spread.y > 0.0 else Vector2.ZERO
+
+
+static func _fill_level(columns: Array[Vector3], volume: float) -> float:
+	var total := volume
+	for i in columns.size():
+		total += columns[i].x
+		var level := total / (i + 1)
+		if i == columns.size() - 1 or level <= columns[i + 1].x:
+			return level
+	return -INF
+
+
+static func _top_of_column(buffer: VoxelBuffer, x: int, z: int, start: int) -> float:
+	var last := buffer.get_size().y - 1
+	var y := clampi(start, 0, last)
+	while y < last and buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) < 0.0:
+		y += 1
+	while y > 0 and buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) >= 0.0:
+		y -= 1
+	var below := buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)
+	if y == last or below >= 0.0:
+		return -INF
+	return y + below / (below - buffer.get_voxel_f(x, y + 1, z, VoxelBuffer.CHANNEL_SDF))
+
+
+static func _raise_column(buffer: VoxelBuffer, x: int, z: int, top: float, rise: float) -> float:
+	var added := 0.0
+	for y in range(mini(ceili(top) + 3, buffer.get_size().y - 1), maxi(floori(top) - 2, 1) - 1, -1):
+		var old := buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)
+		var raised := lerpf(old, buffer.get_voxel_f(x, y - 1, z, VoxelBuffer.CHANNEL_SDF), rise)
+		if raised < old:
+			buffer.set_voxel_f(raised, x, y, z, VoxelBuffer.CHANNEL_SDF)
+			added += filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)) - filled(old)
+	return added
 
 
 ## Signed distance blended between the eight voxels around a point. Negative is dirt.

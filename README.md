@@ -36,6 +36,10 @@ Breaking ground: anything heavy that hits the ground hard enough breaks it into 
 bank or landing, falling trees, big chunks from a blast. Rolling, skidding and lying still break nothing.
 `earth_breaker.gd` decides from the impact energy; `STRENGTH` sets how tough the ground is.
 
+Rubble: lumps and slabs lie where they land for 2 to 5 seconds (`RUBBLE_TIME` in `clod_pool.gd`), less when few lumps are free.
+Then they flatten in the shader while the ground under them rises as a low mound: dips fill first, and `REPOSE` in `soil.gd`
+sets how steep each soil stands.
+
 Dust: cut, blasted, landing and merging dirt raises dust and throws grit in the colour of its soil. Both are GPU particles
 for looks only: they carry no dirt and touch nothing. So are the crumbs of blasts and broken slabs: only lumps and slabs are
 real clods there, and they carry the crumbs' dirt. `dust.gd` has the amounts, `DUST` in `soil.gd` how dusty each soil is,

@@ -18,8 +18,17 @@ func check(ok: bool, what: String) -> void:
 
 
 func ground(x: float, z: float) -> Vector3:
-	var hit: Dictionary = main.terrain.raycast_down(Vector3(x, 31, z), 62.0)
-	return hit.position if not hit.is_empty() else Vector3(x, -99, z)
+	for nudge: float in [0.0, 0.003]:
+		var hit: Dictionary = main.terrain.raycast_down(Vector3(x + nudge, 31, z + nudge), 62.0)
+		if not hit.is_empty():
+			return hit.position
+	return Vector3(x, -99, z)
+
+
+func add_hump(at: Vector3, radius: float) -> void:
+	main.terrain.tool.mode = VoxelTool.MODE_ADD
+	main.terrain.tool.do_sphere(at + Vector3.DOWN * radius * 0.7, radius * 1.7)
+	main.terrain.changed.emit(at, radius * 1.55)
 
 
 func settle(limit := 20.0) -> float:
@@ -1120,7 +1129,7 @@ func _test_hung() -> void:
 		var pos := v.global_position
 		for along in range(-3, 4):
 			for up in [0.2, 0.7, 1.2]:
-				main.terrain.deposit(pos + Vector3(0, up, along), Vector3.UP, 0.6)
+				add_hump(pos + Vector3(0, up, along), 0.6)
 		await ticks(90)
 		var time: float = await drive_until(func(): return v.global_position.distance_to(pos) > 8.0, 15.0, v)
 		check(time < 6.0, "%s drove off a ridge under its belly in %.1f s" % [v.get_script().get_global_name(), time])
@@ -1675,7 +1684,7 @@ func _test_player() -> void:
 	check(sunk > -0.5, "never stuck in fallen dirt, deepest %.2f" % sunk)
 	await stand(-20, 20)
 	from = p.global_position
-	main.terrain.deposit(from, Vector3.UP, 3.0)
+	add_hump(from, 3.0)
 	await ticks(60)
 	check(p.global_position.y > from.y + 1.5 and absf(above_ground()) < 0.8, "burying lifts the player %.1f" % (p.global_position.y - from.y))
 	from = p.global_position
@@ -1787,6 +1796,62 @@ func _test_melt() -> void:
 	await ticks(60)
 	var later := volume(Vector3i(spot) - Vector3i(5, 5, 5), Vector3i(10, 12, 10))
 	check(absf(later - cut) < 0.01, "and the hole is not filled again, %.2f came back" % (later - cut))
+
+
+func lie_down(count: int) -> Array[float]:
+	var clods: ClodPool = main.clods
+	for clod in clods.take(count, ClodPool.BIG):
+		clods.launch(clod, ground(randf_range(-25, 25), randf_range(5, 35)) + Vector3.UP * 2.0, Vector3.ZERO)
+	var lying := {}
+	var times: Array[float] = []
+	for i in 720:
+		await physics_frame
+		for clod in clods.live:
+			if clod.queued or clod.still == 0.0:
+				continue
+			lying[clod] = clod.rested
+		for clod: ClodPool.Clod in lying.keys():
+			if clod.queued:
+				times.append(lying[clod])
+				lying.erase(clod)
+	times.sort()
+	return times
+
+
+func _test_rubble() -> void:
+	var clods: ClodPool = main.clods
+	var times: Array[float] = await lie_down(60)
+	check(times.size() >= 55 and times[3] > 1.5 and times[-1] < 6.0, "%d lumps and slabs lay there for %.1f to %.1f s" % [times.size(), times[0], times[-1]])
+	check(times[times.size() * 3 / 4] - times[times.size() / 4] > 0.7, "not all of them merge at once, half within %.1f to %.1f s" % [times[times.size() / 4], times[times.size() * 3 / 4]])
+	await settle()
+
+	var spared := clods._free[ClodPool.Size.LUMP].slice(0, 5)
+	var hidden := clods._free[ClodPool.Size.LUMP].slice(5)
+	clods._free[ClodPool.Size.LUMP].assign(spared)
+	times = await lie_down(5)
+	clods._free[ClodPool.Size.LUMP].append_array(hidden)
+	check(times.size() > 0 and times[times.size() / 2] < 1.0, "with few lumps left they merge after %.1f s" % times[times.size() / 2])
+	await settle()
+
+	var heights := []
+	for kind in Soil.NAMES.size():
+		var spot := Vector3i(ground(-30 + kind * 20, 45).round())
+		main.terrain.tool.mode = VoxelTool.MODE_ADD
+		main.terrain.tool.do_box(spot - Vector3i(7, 8, 7), spot + Vector3i(7, 3, 7))
+		await ticks(60)
+		var top := ground(spot.x, spot.z)
+		var from := spot - Vector3i(7, 8, 7)
+		var before := volume(from, Vector3i(15, 20, 15))
+		clods.dirt_launched += 1.0
+		clods.mounds -= 1
+		clods._surplus = 0.0
+		clods._deposit(top, 1.0, kind)
+		await ticks(60)
+		var gained := volume(from, Vector3i(15, 20, 15)) - before
+		heights.append(snappedf(ground(spot.x, spot.z).y - top.y, 0.01))
+		check(absf(gained - Vehicle.VOLUME_PER_DIRT) < 0.1 * Vehicle.VOLUME_PER_DIRT, "a mound of %s holds its dirt, %.2f of %.2f" % [Soil.NAMES[kind], gained, Vehicle.VOLUME_PER_DIRT])
+	check(heights.max() < 0.8 and heights.min() > 0.3, "one clod leaves a low mound in dirt, wet dirt, sand, gravel: %s of its radius" % [heights])
+	check(heights[Soil.Kind.SAND] < heights[Soil.Kind.DIRT] and heights[Soil.Kind.DIRT] < heights[Soil.Kind.WET], "sand spreads the most, wet dirt the least")
 
 
 func _test_dust() -> void:

@@ -24,6 +24,9 @@ const SLAB_RADIUS := 0.9
 const FRAGMENTATION := 1.6
 const STILL_SPEED := 0.6
 const STILL_TIME := 0.35
+const RUBBLE_TIME := Vector2(2.0, 5.0)
+const PLENTY_OF_LUMPS := 0.6
+const RUBBLE_AGE := 6.5
 ## Terrain colliders rebuild a few frames after carving; ignore the old ones until then.
 const GRACE := 0.12
 ## Waking bodies is slow, so a blast launches over a few ticks instead of dropping a frame.
@@ -74,6 +77,7 @@ const MOUND_STEPS := 16
 const TALLEST_MOUND_STEPS := 22
 const TICKS_PER_MOUND_STEP := 2
 const MOUND_FILLED := 0.95
+const SINK_DEPTH := 1.4
 
 class Clod:
 	var index: int
@@ -87,6 +91,9 @@ class Clod:
 	var dirt: float
 	var age: float
 	var still: float
+	var rested: float
+	var rest: float
+	var rests_until: float
 	var queued: bool
 	var velocity: Vector3
 	## Grinding in front of the blade. The clod crumbles when wear passes strength.
@@ -106,7 +113,6 @@ class Loose:
 
 class Mound:
 	var ground: Vector3
-	var normal: Vector3
 	var radius: float
 	var kind: int
 	var wanted: float
@@ -117,7 +123,7 @@ class Mound:
 		return added >= wanted * MOUND_FILLED or steps >= TALLEST_MOUND_STEPS
 
 	func area() -> AABB:
-		return AABB(ground, Vector3.ZERO).grow(radius * 1.7)
+		return AABB(ground, Vector3.ZERO).grow(DirtTerrain.mound_reach(radius, kind))
 
 class Heap:
 	var clods: Array[Clod] = []
@@ -156,6 +162,7 @@ var _physics_material := PhysicsMaterial.new()
 ## Every clod that exists, by index. Indices past the limit are deleted once idle.
 var _all := {}
 var _next_missing := 0
+var _lumps := 0
 var _free: Array[Array] = [[], [], []]
 var _queue: Array[Clod] = []
 ## [clod, position, velocity, dirt] still to be launched.
@@ -209,6 +216,7 @@ func _build(count: int) -> void:
 
 func _delete(clod: Clod) -> void:
 	_all.erase(clod.index)
+	_lumps -= int(clod.size == Size.LUMP)
 	clod.body.queue_free()
 
 
@@ -226,6 +234,7 @@ func _make_clod(index: int) -> Clod:
 	clod.index = index
 	clod.radius = radius
 	clod.size = Size.CRUMB if radius < LUMP_RADIUS else (Size.LUMP if radius < SLAB_RADIUS else Size.SLAB)
+	_lumps += int(clod.size == Size.LUMP)
 	clod.mesh = MeshInstance3D.new()
 	clod.mesh.mesh = _shapes.meshes[clod.size][shape]
 	clod.mesh.scale = Vector3.ONE * radius
@@ -294,6 +303,9 @@ func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
 	clod.age = 0.0
 	clod.lands_from = 0.0
 	clod.still = 0.0
+	clod.rested = 0.0
+	clod.rest = randf_range(RUBBLE_TIME.x, RUBBLE_TIME.y)
+	clod.rests_until = RUBBLE_AGE
 	clod.queued = false
 	clod.velocity = velocity
 	clod.wear = 0.0
@@ -546,9 +558,13 @@ func _physics_process(delta: float) -> void:
 		clod.velocity = velocity
 		# Slow rollers count as still after a while, so nothing creeps downhill for ages.
 		var limit := STILL_SPEED * maxf(1.0, clod.age - 3.0)
-		clod.still = clod.still + delta if velocity.length() < limit else 0.0
+		if velocity.length() < limit:
+			clod.still += delta
+			clod.rested += delta
+		else:
+			clod.still = 0.0
 		var buried := clod.age > GRACE * 2.0 and terrain.is_solid(pos) and terrain.distance_at(pos) < 0.0
-		if buried or clod.age > MAX_AGE or clod.still > PERCHED_TIME or (clod.still > STILL_TIME and _touches_ground(clod)):
+		if buried or clod.age > MAX_AGE or _is_done_resting(clod):
 			clod.queued = true
 			if buried or clod.size == Size.CRUMB:
 				_disable(clod)
@@ -564,6 +580,15 @@ func _physics_process(delta: float) -> void:
 	if _batch_timer >= BATCH_INTERVAL:
 		_batch_timer = 0.0
 		_merge_batch()
+
+
+func _is_done_resting(clod: Clod) -> bool:
+	if clod.still <= STILL_TIME:
+		return false
+	var rest := 0.0
+	if clod.size != Size.CRUMB and clod.lands_from == 0.0 and clod.age < clod.rests_until:
+		rest = clod.rest * clampf(_free[Size.LUMP].size() / (_lumps * PLENTY_OF_LUMPS), 0.0, 1.0)
+	return clod.still > rest + PERCHED_TIME or (clod.rested > rest and _touches_ground(clod))
 
 
 ## Clods resting on other clods wait, so no dirt is left hanging in the air.
@@ -593,6 +618,7 @@ func _break(clod: Clod, velocity: Vector3, kick := 4.0) -> bool:
 		piece.kind = clod.kind
 		launch(piece, pos + side * clod.radius * 0.5, velocity + side * kick * randf_range(0.5, 1.5),
 			clod.dirt * pow(piece.radius, 3.0) / weight)
+		piece.rests_until = clod.rests_until - clod.age
 	if is_slab:
 		shattered.emit(pos, velocity, clod.kind)
 	split += 1
@@ -664,7 +690,6 @@ func _deposit(pos: Vector3, dirt: float, kind: int) -> void:
 	_surplus += wanted - dirt
 	var mound := Mound.new()
 	mound.ground = surface
-	mound.normal = normal
 	mound.radius = radius
 	mound.kind = kind
 	mound.wanted = wanted
@@ -679,8 +704,10 @@ func _grow_mounds() -> void:
 	for i in range(_growing.size() - 1, -1, -1):
 		var mound := _growing[i]
 		mound.steps += 1
-		var height := mound.radius * mound.steps / MOUND_STEPS
-		mound.added += terrain.raise_mound(mound.ground, mound.normal, mound.radius, height, mound.kind) / Vehicle.VOLUME_PER_DIRT
+		var share := minf(float(mound.steps) / MOUND_STEPS, 1.0)
+		var due := mound.wanted * share * share - mound.added
+		if due > 0.0:
+			mound.added += terrain.raise_mound(mound.ground, mound.radius, due * Vehicle.VOLUME_PER_DIRT, mound.kind) / Vehicle.VOLUME_PER_DIRT
 		if mound.is_grown():
 			_finish_mound(i)
 
@@ -688,7 +715,7 @@ func _grow_mounds() -> void:
 func _finish_mound(index: int) -> void:
 	var mound: Mound = _growing.pop_at(index)
 	_surplus += mound.added - mound.wanted
-	terrain.changed.emit(mound.ground, mound.radius * 1.55)
+	terrain.changed.emit(mound.ground, DirtTerrain.mound_reach(mound.radius, mound.kind))
 
 
 func _stop_mounds_in(area: AABB) -> void:
@@ -702,11 +729,16 @@ func _sink(clod: Clod) -> void:
 	var tween := create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	if _rests_on_ground(clod):
 		var seconds := float(MOUND_STEPS * TICKS_PER_MOUND_STEP) / Engine.physics_ticks_per_second
-		var buried := clod.body.global_position.y - clod.radius * 2.0
+		var buried := clod.body.global_position.y - clod.radius * SINK_DEPTH
 		tween.tween_property(clod.body, "global_position:y", buried, seconds)
+		tween.parallel().tween_method(_melt.bind(clod), 0.0, 1.0, seconds)
 	else:
 		tween.tween_property(clod.mesh, "scale", Vector3.ONE * clod.radius * 0.05, 0.25)
 	tween.tween_callback(_release.bind(clod))
+
+
+func _melt(amount: float, clod: Clod) -> void:
+	clod.mesh.set_instance_shader_parameter("melt", amount)
 
 
 func _rests_on_ground(clod: Clod) -> bool:
@@ -714,6 +746,7 @@ func _rests_on_ground(clod: Clod) -> bool:
 
 
 func _release(clod: Clod) -> void:
+	_melt(0.0, clod)
 	clod.kind = Soil.Kind.DIRT
 	_park(clod)
 	give_back(clod)
