@@ -48,6 +48,10 @@ func height_image(half: int) -> Image:
 	return image
 
 
+func surface_at(x: int, z: int) -> float:
+	return _heights[(z + _half) * _width + x + _half]
+
+
 func height_at(x: float, z: float) -> float:
 	return WorldMap.height_at(x, z)
 

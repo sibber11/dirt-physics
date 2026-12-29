@@ -14,6 +14,8 @@ const BEDROCK := -26.0
 const MOUND_SLOPE := 0.5
 const MOUND_EDGE := 1.3
 const MOUND_DEPTH := 4.0
+const THICKEST_LIP := 3
+const THIN_FILM := 0.02
 
 var tool: VoxelTool
 var loose := LooseGround.new(self)
@@ -153,7 +155,7 @@ static func _find_crumbs(buffer: VoxelBuffer, size: int) -> Array[Vector3i]:
 	for z in size:
 		for x in size:
 			for y in size:
-				if buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) < 0.0:
+				if buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) <= 0.0:
 					var p := Vector3i(x, y, z)
 					if mini(x, mini(y, z)) == 0 or maxi(x, maxi(y, z)) == size - 1:
 						stack.append(p)
@@ -186,7 +188,7 @@ func raise_mound(ground: Vector3, radius: float, volume: float, kind: int) -> fl
 		for x in size.x:
 			if Vector2(from.x + x - ground.x, from.z + z - ground.z).length_squared() > reach * reach:
 				continue
-			var top := _top_of_column(buffer, x, z, roundi(ground.y) - from.y + 1)
+			var top := top_of_column(buffer, x, z, roundi(ground.y) - from.y + 1)
 			if top > -INF:
 				tops.append(Vector3(x, top, z))
 	var lean := _lean_of(tops)
@@ -235,15 +237,15 @@ static func _fill_level(columns: Array[Vector3], volume: float) -> float:
 	return -INF
 
 
-static func _top_of_column(buffer: VoxelBuffer, x: int, z: int, start: int) -> float:
+static func top_of_column(buffer: VoxelBuffer, x: int, z: int, start: int) -> float:
 	var last := buffer.get_size().y - 1
 	var y := clampi(start, 0, last)
-	while y < last and buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) < 0.0:
+	while y < last and buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) < THIN_FILM:
 		y += 1
-	while y > 0 and buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) >= 0.0:
+	while y > 0 and buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) >= THIN_FILM:
 		y -= 1
 	var below := buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)
-	if y == last or below >= 0.0:
+	if y == last or below >= THIN_FILM:
 		return -INF
 	return y + below / (below - buffer.get_voxel_f(x, y + 1, z, VoxelBuffer.CHANNEL_SDF))
 
@@ -257,6 +259,40 @@ static func _raise_column(buffer: VoxelBuffer, x: int, z: int, top: float, rise:
 			buffer.set_voxel_f(raised, x, y, z, VoxelBuffer.CHANNEL_SDF)
 			added += filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)) - filled(old)
 	return added
+
+
+static func shift_column(buffer: VoxelBuffer, x: int, z: int, start: int, change: float) -> float:
+	var top := top_of_column(buffer, x, z, start)
+	var foot := _foot_of_lip(buffer, x, z, floori(top)) if top > -INF else 0
+	if foot == 0:
+		return 0.0
+	var last := mini(ceili(top + maxf(change, 0.0)) + 3, buffer.get_size().y - 1)
+	var height := foot - 0.5 + change
+	var added := 0.0
+	for y in range(foot, last + 1):
+		height += filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF))
+	for y in range(maxi(mini(foot, floori(height) - 1), 0), last + 1):
+		var distance := y - height
+		var old := buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)
+		if distance > 0.5:
+			distance = maxf(old, minf(distance, 1.0))
+		elif distance < -0.5:
+			distance = minf(old, maxf(distance, -1.0))
+		buffer.set_voxel_f(distance, x, y, z, VoxelBuffer.CHANNEL_SDF)
+		added += filled(buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF)) - filled(old)
+	return added
+
+
+static func _foot_of_lip(buffer: VoxelBuffer, x: int, z: int, top: int) -> int:
+	var foot := maxi(top - THICKEST_LIP, 0)
+	for y in range(top, foot - 1, -1):
+		if buffer.get_voxel_f(x, y, z, VoxelBuffer.CHANNEL_SDF) < THIN_FILM:
+			continue
+		var ground := y
+		while ground > 0 and buffer.get_voxel_f(x, ground, z, VoxelBuffer.CHANNEL_SDF) > -0.5:
+			ground -= 1
+		return ground
+	return foot
 
 
 ## Signed distance blended between the eight voxels around a point. Negative is dirt.

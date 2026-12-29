@@ -40,6 +40,9 @@ Rubble: lumps and slabs lie where they land for 2 to 5 seconds (`RUBBLE_TIME` in
 Then they flatten in the shader while the ground under them rises as a low mound: dips fill first, and `REPOSE` in `soil.gd`
 sets how steep each soil stands.
 
+Sliding edges: walls left too steep by digging or blasting slide down over about a second (`landslides.gd`). `FIRM_SLOPE` in
+`soil.gd` is the steepest wall firm soil holds, `REPOSE` the steepest for loose soil. Slopes the map came with never slide.
+
 Dust: cut, blasted, landing and merging dirt raises dust and throws grit in the colour of its soil. Both are GPU particles
 for looks only: they carry no dirt and touch nothing. So are the crumbs of blasts and broken slabs: only lumps and slabs are
 real clods there, and they carry the crumbs' dirt. `dust.gd` has the amounts, `DUST` in `soil.gd` how dusty each soil is,

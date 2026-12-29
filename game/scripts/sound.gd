@@ -38,7 +38,7 @@ func setup(clods: ClodPool) -> void:
 		_pours.append(pour)
 	clods.struck.connect(_thud)
 	clods.shattered.connect(_crumble)
-	clods.dusted.connect(_shift_dirt)
+	clods.dusted.connect(shift_dirt)
 
 
 func _exit_tree() -> void:
@@ -115,7 +115,7 @@ func _free_voice(volume: float) -> AudioStreamPlayer3D:
 	return quietest
 
 
-func _shift_dirt(pos: Vector3, _velocity: Vector3, dirt: float, kind: int) -> void:
+func shift_dirt(pos: Vector3, _velocity: Vector3, dirt: float, kind: int) -> void:
 	if Water.depth_at(pos) > 0.0:
 		return
 	var pour := _pours[kind]

@@ -33,7 +33,7 @@ func add_hump(at: Vector3, radius: float) -> void:
 
 func settle(limit := 20.0) -> float:
 	var t := 0.0
-	while not main.clods.is_settled() and t < limit:
+	while not (main.clods.is_settled() and main.landslides.is_settled()) and t < limit:
 		await physics_frame
 		t += 1.0 / 60.0
 	for i in 40:
@@ -401,6 +401,7 @@ func _test_raised() -> void:
 	d.release()
 	check(d.cut_dirt > 2.0, "a raised blade broke %.1f dirt out of a bank" % d.cut_dirt)
 	await settle()
+	check(main.landslides.volume_moved < 6000.0, "the broken bank slid without sloshing, %.0f moved" % main.landslides.volume_moved)
 
 
 func _test_landing() -> void:
@@ -1792,10 +1793,10 @@ func _test_melt() -> void:
 	check(clods._growing.size() == 1, "a mound is still growing after 16 ticks")
 	main.terrain.scoop(Transform3D(Basis.IDENTITY, spot), Vector3(3, 2, 3))
 	check(clods._growing.is_empty(), "cutting the ground stops the mound")
-	var cut := volume(Vector3i(spot) - Vector3i(5, 5, 5), Vector3i(10, 12, 10))
+	var cut := volume(Vector3i(spot) - Vector3i(12, 8, 12), Vector3i(24, 18, 24))
 	await ticks(60)
-	var later := volume(Vector3i(spot) - Vector3i(5, 5, 5), Vector3i(10, 12, 10))
-	check(absf(later - cut) < 0.01, "and the hole is not filled again, %.2f came back" % (later - cut))
+	var later := volume(Vector3i(spot) - Vector3i(12, 8, 12), Vector3i(24, 18, 24))
+	check(absf(later - cut) < 0.1, "and the hole is not filled again, %.2f came back" % (later - cut))
 
 
 func lie_down(count: int) -> Array[float]:
@@ -1852,6 +1853,65 @@ func _test_rubble() -> void:
 		check(absf(gained - Vehicle.VOLUME_PER_DIRT) < 0.1 * Vehicle.VOLUME_PER_DIRT, "a mound of %s holds its dirt, %.2f of %.2f" % [Soil.NAMES[kind], gained, Vehicle.VOLUME_PER_DIRT])
 	check(heights.max() < 0.8 and heights.min() > 0.3, "one clod leaves a low mound in dirt, wet dirt, sand, gravel: %s of its radius" % [heights])
 	check(heights[Soil.Kind.SAND] < heights[Soil.Kind.DIRT] and heights[Soil.Kind.DIRT] < heights[Soil.Kind.WET], "sand spreads the most, wet dirt the least")
+
+
+func steepest_step(center: Vector3, half: int) -> float:
+	var steepest := 0.0
+	for x in range(-half, half):
+		for z in range(-half, half):
+			var here := ground(center.x + x, center.z + z).y
+			steepest = maxf(steepest, absf(here - ground(center.x + x + 1, center.z + z).y))
+			steepest = maxf(steepest, absf(here - ground(center.x + x, center.z + z + 1).y))
+	return steepest
+
+
+func _test_slide() -> void:
+	var slides: Landslides = main.landslides
+	for x in range(-88, 89, 22):
+		for z in range(-88, 89, 22):
+			main.terrain.cut.emit(AABB(Vector3(x - 10, 0, z - 10), Vector3(20, 1, 20)))
+	check(not slides.is_settled(), "looks at the whole map")
+	while not slides.is_settled():
+		await physics_frame
+	check(slides.volume_moved == 0.0, "untouched hills, cliffs, banks and piles stay put, %.2f moved" % slides.volume_moved)
+
+	var spot := Vector3(0, 0, 0)
+	var from := Vector3i(-20, -28, -20)
+	var size := Vector3i(40, 58, 40)
+	main.terrain.carve(ground(0, 0) + Vector3.DOWN * 1.75, 7.0)
+	await ticks(6)
+	var before := volume(from, size)
+	var waited := 0
+	while not slides.is_settled() and waited < 600:
+		await physics_frame
+		waited += 1
+	await ticks(20)
+	check(slides.volume_moved > 20.0, "crater walls slid, %.0f moved in %.1f s" % [slides.volume_moved, waited / 60.0])
+	check(waited > 20 and waited < 150, "neither at once nor for ages")
+	check(steepest_step(spot, 10) < Soil.FIRM_SLOPE[Soil.Kind.DIRT] + 0.8, "the steepest wall left is %.1f" % steepest_step(spot, 10))
+	check(absf(volume(from, size) - before) < 0.5, "no dirt lost, off by %.2f" % (volume(from, size) - before))
+
+	main.terrain.carve(ground(8, 0) + Vector3.DOWN * 1.75, 7.0)
+	await ticks(20)
+	check(not slides.is_settled(), "still sliding when the next hole is made")
+	main.terrain.carve(ground(8, 0) + Vector3.DOWN * 3.0, 6.0)
+	before = volume(from, size)
+	while not slides.is_settled():
+		await physics_frame
+	await ticks(20)
+	check(absf(volume(from, size) - before) < 0.1, "a hole blasted into a running slide loses no dirt, off by %.2f" % (volume(from, size) - before))
+	main.terrain.tidy(Vector3(8, -4, 0))
+	await ticks(20)
+	check(steepest_step(Vector3(8, 0, 0), 9) < Soil.FIRM_SLOPE[Soil.Kind.DIRT] + 0.8, "and its steepest wall is %.1f" % steepest_step(Vector3(8, 0, 0), 9))
+
+	var walls := []
+	for kind: int in [Soil.Kind.DIRT, Soil.Kind.SAND]:
+		var pile := Vector2(30, 20) if kind == Soil.Kind.DIRT else Vector2(WorldMap.SOIL_PILES[kind].x, WorldMap.SOIL_PILES[kind].y)
+		var top := ground(pile.x, pile.y)
+		main.terrain.scoop(Transform3D(Basis.IDENTITY, top), Vector3(2, 1.6, 2))
+		await settle()
+		walls.append(snappedf(steepest_step(top, 2), 0.01))
+	check(walls[1] < walls[0], "a pit wall in dirt stands steeper than in sand: %s" % [walls])
 
 
 func _test_dust() -> void:
