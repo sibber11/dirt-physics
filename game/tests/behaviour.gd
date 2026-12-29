@@ -1815,6 +1815,46 @@ func _test_dust() -> void:
 	check(dust.puffs_raised + dust.grit_thrown == dry, "no dust under water")
 
 
+func _test_sound() -> void:
+	var sound: Sound = main.sound
+	var waited := 0
+	while not sound.is_ready() and waited < 600:
+		await physics_frame
+		waited += 1
+	check(sound.is_ready(), "sounds made after %d more ticks" % waited)
+	await ticks(60)
+	check(sound.is_quiet(), "untouched ground is silent")
+	main.blast(ground(0, 0))
+	check(sound.blasts_played == 1 and sound.voices_in_use() == 1, "a blast is heard at once")
+	var poured := false
+	for i in 120:
+		await physics_frame
+		poured = poured or sound.is_pouring(Soil.Kind.DIRT)
+	check(poured, "falling clods sound like pouring dirt")
+	await settle()
+	check(sound.thuds_played > 0 and sound.crumbles_played == main.clods.split, "%d thuds, %d slabs crumbled out loud" % [sound.thuds_played, sound.crumbles_played])
+	await ticks(200)
+	check(sound.is_quiet(), "settled ground is silent")
+
+	for kind in Soil.NAMES.size():
+		main.clods.dusted.emit(ground(0, 25), Vector3.UP, 5.0, kind)
+		await ticks(5)
+		var heard := range(Soil.NAMES.size()).filter(sound.is_pouring)
+		check(heard == [kind], "%s has its own sound" % Soil.NAMES[kind])
+		await ticks(120)
+	main.clods.dusted.emit(Vector3(30, WorldMap.WATER_LEVEL - 1.0, WorldMap.river_z(30)), Vector3.UP, 25.0, Soil.Kind.DIRT)
+	await ticks(5)
+	check(sound.is_quiet(), "dirt moves silently under water")
+
+	main.stress_test()
+	var busiest := 0
+	for i in 300:
+		await physics_frame
+		busiest = maxi(busiest, sound.voices_in_use())
+	check(sound.blasts_played == 11 and busiest <= Sound.VOICES, "ten blasts are all heard, %d voices at most, %d sounds skipped" % [busiest, sound.skipped])
+	await settle()
+
+
 ## Keys are handled once per drawn frame, which can take many ticks on a busy machine.
 func tap(key: Key) -> void:
 	press(key, true)

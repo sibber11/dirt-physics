@@ -41,6 +41,10 @@ for looks only: they carry no dirt and touch nothing. So are the crumbs of blast
 real clods there, and they carry the crumbs' dirt. `dust.gd` has the amounts, `DUST` in `soil.gd` how dusty each soil is,
 `soil_colors.gdshaderinc` the colours that ground, clods and dust share.
 
+Sound: every sound is made in code when the game starts, by `sound_maker.gd`; there are no sound files. `sound.gd` plays them
+where they happen: blasts, slabs hitting the ground and crumbling, and a loop per soil that gets louder the more dirt moves.
+`default_bus_layout.tres` holds a limiter, so many blasts at once do not distort.
+
 Loose ground: dirt that was dug, blasted or dumped stays loose where it lands. Tracks and wheels press ruts into it,
 push it aside and pack it, so ruts get deeper for a few passes and then hold. A full truck sinks deeper than an empty
 one. Untouched ground is firm. A loose bed and two heaps lie ready near the parked machines (`LOOSE_BED` and

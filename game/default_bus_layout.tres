@@ -1,0 +1,7 @@
+[gd_resource type="AudioBusLayout" format=3]
+
+[sub_resource type="AudioEffectHardLimiter" id="AudioEffectHardLimiter_1a4oa"]
+
+[resource]
+bus/0/effect/0/effect = SubResource("AudioEffectHardLimiter_1a4oa")
+bus/0/effect/0/enabled = true
