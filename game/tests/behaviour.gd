@@ -73,8 +73,7 @@ func _run() -> void:
 	check(main.clods.lost == 0, "lost %d clods" % main.clods.lost)
 	check(main.clods.merged + main.clods.split + main.clods.flung_out + main.clods.collected == main.clods.launched, "launched %d = merged %d + broken %d + flung out %d + loaded %d" % [main.clods.launched, main.clods.merged, main.clods.split, main.clods.flung_out, main.clods.collected])
 	check(absf(main.clods.dirt_returned + main.clods.dirt_flung_out + main.clods.dirt_collected - main.clods.dirt_launched) <= 0.02 * main.clods.dirt_launched, "dirt thrown %.1f, returned %.1f, flung out %.1f" % [main.clods.dirt_launched, main.clods.dirt_returned, main.clods.dirt_flung_out])
-	# A handful of clods may land too far apart to share a mound.
-	check(main.clods.merged < 50 or main.clods.mounds < main.clods.merged, "%d clods pooled into %d mounds" % [main.clods.merged, main.clods.mounds])
+	check(main.clods.mounds <= main.clods.merged, "%d clods pooled into %d mounds" % [main.clods.merged, main.clods.mounds])
 	check(main.clods.available() == main.clods.capacity, "pool fully returned")
 	var loose := floating(44)
 	check(loose <= 2, "floating dirt voxels: %d" % loose)
@@ -94,7 +93,7 @@ func _test_single() -> void:
 	for c in main.clods.live:
 		counts[c.size] += 1
 		shapes[c.mesh.mesh] = true
-	check(counts[0] > counts[1] and counts[1] > counts[2] and counts[2] >= 3, "crumbs/lumps/slabs %s, radius %.2f to %.2f" % [counts, radii.min(), radii.max()])
+	check(counts[0] == 0 and counts[1] > counts[2] and counts[2] >= 3, "crumbs/lumps/slabs %s, radius %.2f to %.2f" % [counts, radii.min(), radii.max()])
 	var worst := 0.0
 	var heft := []
 	for c in main.clods._all.values():
@@ -266,6 +265,7 @@ func _test_push() -> void:
 	check(start_z - end.z > 20.0, "pushed %.1f units ahead" % (start_z - end.z))
 	check(not d.engine.is_bogged(), "first gear did not bog down")
 	check(main.clods.crumbled >= 5, "%d clods crumbled in front of the blade" % main.clods.crumbled)
+	check(main.clods.mounds < main.clods.merged, "crumbs share mounds")
 	check(peak_load > 5.0, "pile in front of the blade reached %.1f dirt" % peak_load)
 	d.throttle = -1.0
 	await ticks(150)
@@ -534,6 +534,7 @@ func _test_limit() -> void:
 	await ticks(100)
 	check(pool.capacity == 2000 and pool.available() == 2000, "slider raised the pool to %d" % pool.available())
 	main.blast(ground(0, 0))
+	main.blast(ground(20, 20))
 	await ticks(20)
 	slider.value = 100
 	await ticks(5)
@@ -1318,7 +1319,7 @@ func _test_soils() -> void:
 	var kinds := [0, 0, 0, 0]
 	for clod: ClodPool.Clod in main.clods.live:
 		kinds[clod.kind] += 1
-	check(kinds[Soil.Kind.SAND] > 20 and kinds[Soil.Kind.DIRT] > 20, "a blast in the sand pile throws sand and the dirt below: %s" % [kinds])
+	check(kinds[Soil.Kind.SAND] > 3 and kinds[Soil.Kind.DIRT] > 20, "a blast in the sand pile throws sand and the dirt below: %s" % [kinds])
 	await settle()
 
 
@@ -1794,7 +1795,10 @@ func _test_dust() -> void:
 	main.blast(ground(0, 0))
 	var at_once := dust.puffs_raised
 	check(at_once == Dust.BLAST_PUFFS and dust.grit_thrown == Dust.BLAST_GRIT, "a blast raises %d puffs and %d grit" % [at_once, dust.grit_thrown])
+	check(dust.crumbs_thrown == Dust.BLAST_CRUMBS, "a blast throws %d crumbs for looks" % dust.crumbs_thrown)
 	await settle()
+	check(dust.crumbs_thrown == Dust.BLAST_CRUMBS + main.clods.split * Dust.SLAB_CRUMBS and main.clods.split > 0, "%d broken slabs throw crumbs too" % main.clods.split)
+	check(main.clods.launched < 250, "one blast needs only %d clods" % main.clods.launched)
 	check(dust.puffs_raised > at_once, "landing and merging clods raise %d more" % (dust.puffs_raised - at_once))
 	var settled := dust.puffs_raised + dust.grit_thrown
 	await ticks(60)

@@ -37,7 +37,8 @@ bank or landing, falling trees, big chunks from a blast. Rolling, skidding and l
 `earth_breaker.gd` decides from the impact energy; `STRENGTH` sets how tough the ground is.
 
 Dust: cut, blasted, landing and merging dirt raises dust and throws grit in the colour of its soil. Both are GPU particles
-for looks only: they carry no dirt and touch nothing. `dust.gd` has the amounts, `DUST` in `soil.gd` how dusty each soil is,
+for looks only: they carry no dirt and touch nothing. So are the crumbs of blasts and broken slabs: only lumps and slabs are
+real clods there, and they carry the crumbs' dirt. `dust.gd` has the amounts, `DUST` in `soil.gd` how dusty each soil is,
 `soil_colors.gdshaderinc` the colours that ground, clods and dust share.
 
 Loose ground: dirt that was dug, blasted or dumped stays loose where it lands. Tracks and wheels press ruts into it,

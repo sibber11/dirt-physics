@@ -7,8 +7,12 @@ extends Node3D
 ## A slab hit the ground. `normal` points out of the ground.
 signal struck(pos: Vector3, normal: Vector3, energy: float, velocity: Vector3)
 signal dusted(pos: Vector3, velocity: Vector3, dirt: float, kind: int)
+signal shattered(pos: Vector3, velocity: Vector3, kind: int)
 
 enum Size { CRUMB, LUMP, SLAB }
+
+const BIG: Array[Size] = [Size.SLAB, Size.LUMP]
+const EVERY_SIZE: Array[Size] = [Size.SLAB, Size.LUMP, Size.CRUMB]
 
 const LAYER := 2
 const CRUMB_LAYER := 8
@@ -59,7 +63,8 @@ const DENSITY := 2.0
 ## Biggest clod that ground breaks into when it is cut or hit. Only blasts tear out slabs.
 const EARTH_RADIUS := 0.8
 ## Share of crumbs in broken ground, by number.
-const EARTH_CRUMBS := 0.6
+const EARTH_CRUMBS := 0.3
+const PICKS := 4
 ## Biggest chunk when ground is loaded or poured out.
 const CHUNK_RADIUS := LUMP_RADIUS
 const LOOSE_PER_TICK := 12
@@ -153,7 +158,7 @@ var _all := {}
 var _next_missing := 0
 var _free: Array[Array] = [[], [], []]
 var _queue: Array[Clod] = []
-## [clod, position, velocity] still to be launched.
+## [clod, position, velocity, dirt] still to be launched.
 var _pending: Array[Array] = []
 var _heaps := {}
 var _growing: Array[Mound] = []
@@ -248,8 +253,11 @@ func queue_size() -> int:
 	return _queue.size()
 
 
-func available() -> int:
-	return _free[0].size() + _free[1].size() + _free[2].size()
+func available(sizes := EVERY_SIZE) -> int:
+	var count := 0
+	for size in sizes:
+		count += _free[size].size()
+	return count
 
 
 ## True once every clod has turned back into terrain.
@@ -258,10 +266,10 @@ func is_settled() -> bool:
 
 
 ## Takes up to `count` idle clods in natural proportions, biggest first.
-func take(count: int) -> Array[Clod]:
-	var share := float(count) / maxi(1, available())
+func take(count: int, sizes := EVERY_SIZE) -> Array[Clod]:
+	var share := float(count) / maxi(1, available(sizes))
 	var taken: Array[Clod] = []
-	for size: int in [Size.SLAB, Size.LUMP, Size.CRUMB]:
+	for size in sizes:
 		for i in mini(ceili(_free[size].size() * share), count - taken.size()):
 			taken.append(_free[size].pop_back())
 	return taken
@@ -274,8 +282,9 @@ func give_back(clod: Clod) -> void:
 		_free[clod.size].append(clod)
 
 
-func launch_soon(clod: Clod, pos: Vector3, velocity: Vector3) -> void:
-	_pending.append([clod, pos, velocity])
+func launch_soon(clod: Clod, pos: Vector3, velocity: Vector3, dirt: float) -> void:
+	dirt_launched += dirt
+	_pending.append([clod, pos, velocity, dirt])
 
 
 func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
@@ -333,7 +342,7 @@ func crumble_out(dirt: float, pos: Vector3, velocity: Vector3, away := Vector3.Z
 	var first := Size.CRUMB if limit <= LUMP_RADIUS or randf() < EARTH_CRUMBS else Size.LUMP
 	var clod: Clod = null
 	for size: int in [first, Size.LUMP, Size.CRUMB]:
-		clod = _take_random(size, limit, dirt)
+		clod = _take_idle(size, limit, dirt)
 		if clod != null:
 			break
 	if clod == null:
@@ -359,18 +368,25 @@ func throw_chunk(dirt: float, from: Vector3, target: Vector3, time: float, kind:
 	return used
 
 
-## A random idle clod of this size below a radius, or null. Lumps must also be filled by `dirt`.
-func _take_random(size: Size, limit: float, dirt: float) -> Clod:
+## An idle clod of this size below a radius, or null: the biggest of a few crumbs, or a random lump that `dirt` fills.
+func _take_idle(size: Size, limit: float, dirt: float) -> Clod:
 	var list := _free[size]
-	for attempt in mini(4, list.size()):
+	var best := -1
+	for attempt in mini(PICKS, list.size()):
 		var i := randi() % list.size()
 		var clod: Clod = list[i]
 		if clod.radius > limit or (size != Size.CRUMB and dirt < pow(clod.radius, 3.0) / PACKING):
 			continue
-		list[i] = list[-1]
-		list.pop_back()
-		return clod
-	return null
+		if best < 0 or clod.radius > list[best].radius:
+			best = i
+		if size != Size.CRUMB:
+			break
+	if best < 0:
+		return null
+	var taken: Clod = list[best]
+	list[best] = list[-1]
+	list.pop_back()
+	return taken
 
 
 func can_loosen() -> bool:
@@ -490,7 +506,7 @@ func _physics_process(delta: float) -> void:
 	_release_loose()
 	for i in mini(maxi(LAUNCHES_PER_TICK, _pending.size() / 6), _pending.size()):
 		var next: Array = _pending.pop_back()
-		launch(next[0], next[1], next[2])
+		launch(next[0], next[1], next[2], next[3])
 	for i in range(live.size() - 1, -1, -1):
 		var clod := live[i]
 		if clod.queued:
@@ -559,13 +575,15 @@ func _touches_ground(clod: Clod) -> bool:
 func _break(clod: Clod, velocity: Vector3, kick := 4.0) -> bool:
 	var pieces: Array[Clod] = []
 	var weight := 0.0
-	var lumps := 3 if clod.size == Size.SLAB else 1
-	for i in lumps + 4:
+	var is_slab := clod.size == Size.SLAB
+	var lumps := 3 if is_slab else 1
+	var crumbs := 0 if is_slab else 4
+	for i in lumps + crumbs:
 		var piece := _take_smaller(Size.LUMP if i < lumps else Size.CRUMB, clod.radius * 0.8)
 		if piece != null:
 			pieces.append(piece)
 			weight += pow(piece.radius, 3.0)
-	if pieces.size() < 3:
+	if pieces.size() < (2 if is_slab else 3):
 		for piece in pieces:
 			give_back(piece)
 		return false
@@ -575,6 +593,8 @@ func _break(clod: Clod, velocity: Vector3, kick := 4.0) -> bool:
 		piece.kind = clod.kind
 		launch(piece, pos + side * clod.radius * 0.5, velocity + side * kick * randf_range(0.5, 1.5),
 			clod.dirt * pow(piece.radius, 3.0) / weight)
+	if is_slab:
+		shattered.emit(pos, velocity, clod.kind)
 	split += 1
 	_release(clod)
 	return true

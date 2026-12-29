@@ -2,7 +2,8 @@ extends Node3D
 ## Wires the sandbox together: scene, controls, blasts and the on-screen numbers.
 
 const CRATER_RADIUS := 7.0
-const CLODS_PER_BLAST := 400
+const CLODS_PER_BLAST := 100
+const CRUMBS_SHARE := 1.11
 const BLAST_SPEED := 27.0
 const START_HEIGHT := 14.0
 const CHASE_DISTANCE := 19.0
@@ -143,7 +144,7 @@ func blast(pos: Vector3) -> void:
 		return
 	clods.shove(pos, CRATER_RADIUS * 2.0, BLAST_SPEED * 0.6)
 	# Pick solid spots before carving. Simultaneous blasts share what is left in the pool.
-	var batch := clods.take(mini(CLODS_PER_BLAST, ceili(clods.available() * 0.45)))
+	var batch := clods.take(mini(CLODS_PER_BLAST, ceili(clods.available(ClodPool.BIG) * 0.45)), ClodPool.BIG)
 	var spots: Array[Vector3] = []
 	var pieces: Array[ClodPool.Clod] = []
 	var packing := ClodPacking.new()
@@ -155,7 +156,7 @@ func blast(pos: Vector3) -> void:
 			clod.kind = terrain.loose.kind_below(spot)
 			spots.append(spot)
 			pieces.append(clod)
-	dust.blast(pos, CRATER_RADIUS, BLAST_SPEED, terrain.loose.kind_below(pos))
+	dust.blast(pos, CRATER_RADIUS, BLAST_SPEED, terrain.loose)
 	terrain.carve(center, CRATER_RADIUS)
 	var origin := center + Vector3.DOWN * CRATER_RADIUS * 0.5
 	for i in spots.size():
@@ -166,7 +167,7 @@ func blast(pos: Vector3) -> void:
 		dir = Vector3(dir.x, maxf(dir.y, 0.25), dir.z).normalized()
 		# Light pieces are thrown far, heavy slabs heave up and drop close by.
 		var throw := clampf(pow(0.5 / pieces[i].radius, 0.4), 0.6, 1.4)
-		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3))
+		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3), pow(pieces[i].radius, 3.0) * CRUMBS_SHARE)
 	for each in vehicles:
 		each.hit_by_blast(pos, CRATER_RADIUS)
 	player.hit_by_blast(pos, CRATER_RADIUS)
@@ -182,14 +183,12 @@ func _random_in_ball() -> Vector3:
 	return v * pow(randf(), 1.0 / 3.0)
 
 
-## A buried point with room for the clod, or Vector3.INF. Crumbs may overlap: they never collide.
+## A buried point with room for the clod, or Vector3.INF.
 func _find_spot(center: Vector3, clod: ClodPool.Clod, packing: ClodPacking) -> Vector3:
 	for attempt in 8:
 		var spot := center + _random_in_ball() * CRATER_RADIUS * 0.95
 		if not terrain.is_solid(spot):
 			continue
-		if clod.size == ClodPool.Size.CRUMB:
-			return spot
 		if packing.has_room(spot, clod.radius):
 			packing.add(spot, clod.radius)
 			return spot
