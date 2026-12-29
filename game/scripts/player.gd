@@ -3,6 +3,9 @@ extends CharacterBody3D
 ## The person on foot. Walks, jumps, gets thrown by blasts and climbs into vehicles.
 ## Origin is under the boots; the model turns inside the body.
 
+signal stepped(speed: float)
+signal landed(speed: float)
+
 const LAYER := 64
 const HEIGHT := 3.6
 const RADIUS := 0.7
@@ -21,6 +24,7 @@ const CLIMB_SPEED := 5.0
 ## Keeps climbing over small gaps in the wall.
 const CLIMB_HOLD := 0.12
 const STOPPED_SPEED := 0.5
+const LANDING_SPEED := 4.0
 const DOWN_TIME := 1.1
 ## Weaker blasts only push.
 const KNOCKDOWN := 0.12
@@ -182,8 +186,12 @@ func _physics_process(delta: float) -> void:
 	# Flying dirt would jam a thrown body in its own crater.
 	collision_mask = SOLID if is_down() else SOLID | ClodPool.LAYER
 	_steer(delta)
+	var falling := -velocity.y
+	var was_airborne := _since_floor > LATE_JUMP
 	move_and_slide()
 	_since_floor = 0.0 if is_on_floor() and velocity.y < JUMP_SPEED * 0.5 else _since_floor + delta
+	if was_airborne and _since_floor == 0.0 and falling > LANDING_SPEED:
+		landed.emit(falling)
 	if is_down() and is_on_floor():
 		_down = maxf(0.0, _down - delta)
 	_climbing = CLIMB_HOLD if _pushes_dirt_wall() else maxf(0.0, _climbing - delta)
@@ -252,12 +260,19 @@ func _climb_out_of_dirt() -> void:
 		velocity.y = maxf(velocity.y, 0.0)
 
 
+static func _foot_down(stride: float) -> bool:
+	return stride >= PI / 2.0 and stride < PI * 1.5
+
+
 func _animate(delta: float) -> void:
 	var flat := Vector2(velocity.x, velocity.z)
 	var blend := 1.0 - exp(-12.0 * delta)
 	if not is_down() and not walk.is_zero_approx():
 		_model.rotation.y = lerp_angle(_model.rotation.y, atan2(-walk.x, -walk.z), blend)
+	var before := _stride
 	_stride = fposmod(_stride + flat.length() * 0.85 * delta, TAU)
+	if _foot_down(before) != _foot_down(_stride) and _since_floor == 0.0 and not is_down():
+		stepped.emit(flat.length())
 	_airborne = lerpf(_airborne, float(_since_floor > LATE_JUMP), blend)
 	_lying = lerpf(_lying, float(is_down()), blend)
 	_model.pose(_stride, clampf(flat.length() / WALK_SPEED, 0.0, 1.0) * (1.0 - _lying), _airborne, _lying)

@@ -54,7 +54,7 @@ func blast(pos: Vector3) -> void:
 	if not is_ready():
 		return
 	var stream: AudioStreamWAV = _streams.sunken_blast if Water.depth_at(pos) > 0.0 else _streams.blast
-	blasts_played += int(_play(stream, pos, 1.0, _random.randf_range(0.9, 1.08), BLAST_REACH))
+	blasts_played += int(play(stream, pos, 1.0, _random.randf_range(0.9, 1.08), BLAST_REACH))
 
 
 func voices_in_use() -> int:
@@ -79,8 +79,11 @@ func make_player(reach: float) -> AudioStreamPlayer3D:
 func _thud(pos: Vector3, _normal: Vector3, energy: float, _velocity: Vector3) -> void:
 	if not is_ready():
 		return
+	if Water.depth_at(pos) > 0.0:
+		splash(pos, 0.5)
+		return
 	var hit := sqrt(minf(energy / HARDEST_HIT, 1.0))
-	thuds_played += int(_play(_streams.thud, pos, lerpf(0.25, 0.9, hit), lerpf(1.35, 0.75, hit) * _random.randf_range(0.93, 1.07), DIRT_REACH))
+	thuds_played += int(play(_streams.thud, pos, lerpf(0.25, 0.9, hit), lerpf(1.35, 0.75, hit) * _random.randf_range(0.93, 1.07), DIRT_REACH))
 
 
 func _crumble(pos: Vector3, _velocity: Vector3, kind: int) -> void:
@@ -88,10 +91,14 @@ func _crumble(pos: Vector3, _velocity: Vector3, kind: int) -> void:
 		return
 	var streams: Array[AudioStreamWAV] = _streams.crumbles
 	var pitch := 0.7 if kind == Soil.Kind.WET else 1.0
-	crumbles_played += int(_play(streams[_random.randi() % streams.size()], pos, 0.5, pitch * _random.randf_range(0.85, 1.15), DIRT_REACH))
+	crumbles_played += int(play(streams[_random.randi() % streams.size()], pos, 0.5, pitch * _random.randf_range(0.85, 1.15), DIRT_REACH))
 
 
-func _play(stream: AudioStreamWAV, pos: Vector3, volume: float, pitch: float, reach: float) -> bool:
+func splash(pos: Vector3, volume: float) -> bool:
+	return play(_streams.splash, pos, volume, lerpf(1.4, 0.8, minf(volume, 1.0)) * _random.randf_range(0.92, 1.08), DIRT_REACH)
+
+
+func play(stream: AudioStreamWAV, pos: Vector3, volume: float, pitch: float, reach: float) -> bool:
 	var voice := _free_voice(volume)
 	if voice == null:
 		skipped += 1

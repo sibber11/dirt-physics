@@ -18,6 +18,9 @@ const ENGINES := {
 	petrol = {cylinders = 4, thump = 80.0, thump_seconds = 0.010, knock = Vector2(400, 1100), knock_seconds = 0.005, knock_level = 0.18, uneven = 0.15},
 }
 
+const STEPS := 3
+const WIND_SECONDS := 6.0
+
 static var _made := {}
 
 var _random := RandomNumberGenerator.new()
@@ -49,6 +52,13 @@ func _make_all() -> Dictionary:
 		pours = pours,
 		engines = {diesel = _engine_loops(ENGINES.diesel), petrol = _engine_loops(ENGINES.petrol)},
 		clanks = _clanks(),
+		steps = _steps(),
+		wade = _mix(range(STEPS).map(func(_i: int) -> AudioStreamWAV: return _stream(_splash(0.3, 14)))),
+		splash = _stream(_splash(1.3, 110)),
+		crash = _stream(_crash()),
+		tree_fall = _stream(_tree_fall()),
+		tree_landing = _stream(_tree_landing()),
+		wind = _stream(_wind(), true),
 	}
 
 
@@ -122,12 +132,101 @@ func _engine(kind: Dictionary, rpm: float) -> PackedFloat32Array:
 
 
 func _clanks() -> AudioStreamRandomizer:
+	return _mix(range(CLANKS).map(func(_i: int) -> AudioStreamWAV: return _stream(_clank())))
+
+
+func _mix(streams: Array) -> AudioStreamRandomizer:
 	var mixed := AudioStreamRandomizer.new()
 	mixed.random_pitch = 1.08
 	mixed.random_volume_offset_db = 2.0
-	for i in CLANKS:
-		mixed.add_stream(-1, _stream(_clank()))
+	for stream: AudioStreamWAV in streams:
+		mixed.add_stream(-1, stream)
 	return mixed
+
+
+func _steps() -> Array[AudioStreamRandomizer]:
+	var steps: Array[AudioStreamRandomizer] = []
+	for soil in POURS:
+		steps.append(_mix(range(STEPS).map(func(_i: int) -> AudioStreamWAV: return _stream(_step(soil)))))
+	return steps
+
+
+func _step(soil: Dictionary) -> PackedFloat32Array:
+	var samples := _silence(0.32)
+	var pitch: Vector2 = soil.pitch
+	_add_grain(samples, 0.0, 85.0, 0.014, 0.5, 1.0)
+	for i in 26:
+		var at := _random.randf() * 0.13
+		_add_grain(samples, at, _random.randf_range(pitch.x, pitch.y), soil.seconds * 0.7, _random.randf_range(0.2, 0.7) * (1.0 - at * 5.0), soil.ring)
+	return samples
+
+
+func _splash(seconds: float, bubbles: int) -> PackedFloat32Array:
+	var samples := _silence(seconds)
+	var spray := 0.0
+	var body := 0.0
+	for i in samples.size():
+		var t := float(i) / samples.size()
+		var noise := _random.randf_range(-1.0, 1.0)
+		spray += (noise - spray) * _follow(lerpf(3200.0, 900.0, t))
+		body += (noise - body) * _follow(320.0)
+		samples[i] = (spray * exp(-t * 6.0) + body * 2.5 * exp(-t * 9.0)) * minf(1.0, t * 40.0)
+	for i in bubbles:
+		var late := _random.randf()
+		_add_grain(samples, late * seconds * 0.7, _random.randf_range(350.0, 1500.0), _random.randf_range(0.006, 0.018), 0.3 * (1.0 - late), 1.0)
+	return samples
+
+
+func _crash() -> PackedFloat32Array:
+	var samples := _silence(0.9)
+	_add_grain(samples, 0.0, 70.0, 0.05, 1.0, 1.0)
+	_add_grain(samples, 0.0, 900.0, 0.02, 1.0, 0.0)
+	for overtone: float in [1.0, 1.62, 2.41, 3.83, 5.17]:
+		_add_grain(samples, 0.0, 185.0 * overtone, 0.13 / sqrt(overtone), 0.45 / overtone, 1.0)
+	for i in 14:
+		var late := pow(_random.randf(), 1.5)
+		_add_grain(samples, 0.03 + late * 0.35, _random.randf_range(700.0, 2600.0), 0.012, 0.25 * (1.0 - late), 0.6)
+	return samples
+
+
+func _tree_fall() -> PackedFloat32Array:
+	var samples := _silence(1.7)
+	for i in 9:
+		_add_grain(samples, 0.12 * pow(_random.randf(), 2.0), _random.randf_range(900.0, 3000.0), 0.006, _random.randf_range(0.5, 1.0), 0.0)
+	_add_grain(samples, 0.0, 160.0, 0.03, 0.6, 1.0)
+	var at := 0.2
+	while at < 1.3:
+		_add_grain(samples, at, _random.randf_range(380.0, 520.0), 0.007, 0.35 * sin(PI * (at - 0.2) / 1.1), 0.7)
+		at += _random.randf_range(0.014, 0.03)
+	return samples
+
+
+func _tree_landing() -> PackedFloat32Array:
+	var samples := _silence(1.2)
+	var leaves := 0.0
+	var slow := 0.0
+	for i in samples.size():
+		var t := float(i) / RATE
+		var noise := _random.randf_range(-1.0, 1.0)
+		leaves += (noise - leaves) * _follow(4200.0)
+		slow += (noise - slow) * _follow(1100.0)
+		samples[i] = (leaves - slow) * 0.7 * exp(-t * 5.0) * minf(1.0, t * 60.0)
+	_add_grain(samples, 0.0, 62.0, 0.06, 1.0, 1.0)
+	for i in 12:
+		_add_grain(samples, _random.randf() * 0.4, _random.randf_range(700.0, 2400.0), 0.005, _random.randf_range(0.1, 0.45), 0.0)
+	return samples
+
+
+func _wind() -> PackedFloat32Array:
+	var samples := _silence(WIND_SECONDS)
+	for i in samples.size():
+		samples[i] = _random.randf_range(-1.0, 1.0)
+	var deep := _lowpass(_lowpass(samples, 420.0), 420.0)
+	var rumble := _lowpass(deep, 90.0)
+	for i in samples.size():
+		var turn := TAU * i / samples.size()
+		samples[i] = (deep[i] - rumble[i]) * (1.0 + 0.3 * sin(turn * 2.0) + 0.2 * sin(turn * 5.0 + 1.0))
+	return samples
 
 
 func _clank() -> PackedFloat32Array:

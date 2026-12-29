@@ -3,6 +3,8 @@ extends Node
 ## Breaks the ground wherever a heavy body hits it hard enough. The dirt knocked out becomes loose clods.
 ## Works from impact energy, because Jolt only estimates contact impulses and reports large ones at rest.
 
+signal bumped(body: RigidBody3D, pos: Vector3, jolt: float)
+
 ## Impact energy the ground takes without breaking. Falling trees and slabs pass it when
 ## they land hard; vehicles have to run into the ground, not roll over it.
 const STRENGTH := 120.0
@@ -33,6 +35,8 @@ const MAX_CONTACTS := 12
 const CARRY := 0.3
 const TIDY_AFTER := 45
 const TIDY_GAP := 5.0
+const BUMP_SPEED := 2.5
+const BUMP_REST := 20
 
 class Watched:
 	var body: RigidBody3D
@@ -40,6 +44,7 @@ class Watched:
 	var velocity := Vector3.ZERO
 	var spin := Vector3.ZERO
 	var ready_at := 0
+	var bump_at := 0
 	## Ticks a vehicle has been driving without getting anywhere.
 	var stuck := 0
 
@@ -49,6 +54,7 @@ var _terrain: DirtTerrain
 var _clods: ClodPool
 var _watched: Array[Watched] = []
 var _tick := 0
+var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var _holes_left := HOLES_PER_TICK
 ## Holes to clear of hanging slivers, as [tick, position].
 var _untidy: Array[Array] = []
@@ -68,7 +74,7 @@ func watch(body: RigidBody3D) -> void:
 	_watched.append(entry)
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	_tick += 1
 	_holes_left = HOLES_PER_TICK
 	for i in range(_watched.size() - 1, -1, -1):
@@ -80,10 +86,23 @@ func _physics_process(_delta: float) -> void:
 			entry.stuck = entry.stuck + 1 if _gets_nowhere(entry.body as Vehicle) else 0
 		if not entry.body.freeze and _tick >= entry.ready_at:
 			_check(entry)
+		_feel_bump(entry, delta)
 		entry.velocity = entry.body.linear_velocity
 		entry.spin = entry.body.angular_velocity
 	while not _untidy.is_empty() and _untidy[0][0] <= _tick:
 		_terrain.tidy(_untidy.pop_front()[1])
+
+
+func _feel_bump(entry: Watched, delta: float) -> void:
+	var body := entry.body
+	var jolt := (body.linear_velocity - entry.velocity + Vector3.UP * _gravity * delta).length()
+	if jolt < BUMP_SPEED or body.freeze or _tick < entry.bump_at:
+		return
+	var state := PhysicsServer3D.body_get_direct_state(body.get_rid())
+	if state.get_contact_count() == 0:
+		return
+	entry.bump_at = _tick + BUMP_REST
+	bumped.emit(body, state.get_contact_local_position(0), jolt)
 
 
 func _check(entry: Watched) -> void:

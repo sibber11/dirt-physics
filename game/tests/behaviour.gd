@@ -2045,6 +2045,87 @@ func _test_engine() -> void:
 	await ticks(60)
 
 
+func _test_world() -> void:
+	var heard: WorldSound = main.world_sound
+	var p: Player = main.player
+	while not main.sound.is_ready():
+		await physics_frame
+	main.set_flying(true)
+	await ticks(120)
+	check(heard.steps_played + heard.crashes_played + heard.falls_played + heard.landings_played + heard.splashes_played == 0, "standing and parked is silent")
+	check(heard.is_windy(), "but for the wind")
+	var winds: Array[float] = []
+	for height: float in [2.0, 40.0]:
+		main.camera.global_position.y = height
+		heard._blow()
+		winds.append(heard._wind.volume_linear)
+	check(winds[1] > winds[0] and winds[1] <= WorldSound.WIND_VOLUME.y, "wind is louder high up: %.3f to %.3f" % winds)
+
+	await stand(0, 30)
+	var from := p.global_position
+	await walk_for(180, Vector3.FORWARD)
+	p.walk = Vector3.ZERO
+	var walked := from.z - p.global_position.z
+	check(absf(heard.steps_played - walked * 0.85 / PI) <= 1.5 and heard._feet.stream == SoundMaker.streams().steps[Soil.Kind.DIRT], "%d steps on dirt in %.1f" % [heard.steps_played, walked])
+	for kind: int in WorldMap.SOIL_PILES:
+		var pile: Vector3 = WorldMap.SOIL_PILES[kind]
+		await stand(pile.x, pile.y + 2.0)
+		var before := heard.steps_played
+		await walk_for(45, Vector3.FORWARD)
+		p.walk = Vector3.ZERO
+		check(heard.steps_played > before and heard._feet.stream == SoundMaker.streams().steps[kind], "%d steps on %s" % [heard.steps_played - before, Soil.NAMES[kind]])
+	await stand(0, 30)
+	await ticks(30)
+	var steps_before := heard.steps_played
+	p.jump()
+	await ticks(90)
+	check(heard.steps_played == steps_before + 1, "a jump lands once")
+
+	var jeep: Jeep = main.jeep
+	await place(jeep, 0, 30, Vector3.FORWARD)
+	var crashes := heard.crashes_played
+	jeep.global_position.y += 1.0
+	await ticks(90)
+	check(heard.crashes_played == crashes, "a small drop is silent")
+	jeep.global_position.y += 9.0
+	await ticks(120)
+	check(heard.crashes_played > crashes, "a hard landing crashes")
+
+	var target := tree_to_ram()
+	var foot: Vector3 = target[0]
+	var dir: Vector3 = target[1]
+	await park(foot.x - dir.x * 20.0, foot.z - dir.z * 20.0, dir, 1.5)
+	crashes = heard.crashes_played
+	var falls := heard.falls_played
+	var landings := heard.landings_played
+	var standing: int = main.trees.standing()
+	await drive_until(func(): return main.trees.standing() < standing, 5.0)
+	check(heard.falls_played > falls and heard.crashes_played > crashes, "ramming a tree crashes and cracks")
+	check(heard.landings_played == landings, "it has not landed yet")
+	await ticks(200)
+	var fallen := heard.falls_played - falls
+	check(heard.landings_played > landings and heard.landings_played - landings <= fallen, "%d of %d fallen trees thump" % [heard.landings_played - landings, fallen])
+
+	var river := Vector3(30, WorldMap.WATER_LEVEL + 3.0, WorldMap.river_z(30))
+	var splashes := heard.splashes_played
+	p._move_to(river)
+	await ticks(90)
+	check(heard.splashes_played == splashes + 1, "falling into the river splashes once")
+	await walk_for(60, Vector3.RIGHT)
+	p.walk = Vector3.ZERO
+	check(heard.splashes_played == splashes + 1 and heard._feet.stream == SoundMaker.streams().wade, "wading sloshes")
+	jeep.global_position = river + Vector3(-20, 2, WorldMap.river_z(10) - river.z)
+	jeep.linear_velocity = Vector3.ZERO
+	await ticks(120)
+	check(heard.splashes_played == splashes + 2, "so does a jeep, once")
+	await ticks(120)
+	var thuds: int = main.sound.thuds_played
+	var voices: int = main.sound.voices_in_use()
+	main.clods.struck.emit(Vector3(50, WorldMap.WATER_LEVEL - 1.0, WorldMap.river_z(50)), Vector3.UP, 500.0, Vector3.DOWN)
+	check(main.sound.thuds_played == thuds and main.sound.voices_in_use() == voices + 1, "a slab in the river splashes instead of thudding")
+	await settle()
+
+
 ## Keys are handled once per drawn frame, which can take many ticks on a busy machine.
 func tap(key: Key) -> void:
 	press(key, true)

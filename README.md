@@ -55,6 +55,9 @@ where they happen: blasts, slabs hitting the ground and crumbling, and a loop pe
 Engines: `engine_sound.gd` plays the machine being driven. The pitch follows the rpm in `vehicle_engine.gd`, a load makes it
 louder and rougher, and every track pad that passes under the dozer or loader clanks. `tone` and `fuel` set each machine's voice.
 
+World: `world_sound.gd` plays footsteps (one per stride, by soil), falling trees, splashes, crashes and a faint wind that grows
+with the height of the camera. `earth_breaker.gd` reports hard hits as `bumped`; `BUMP_SPEED` there is how hard counts as a crash.
+
 Loose ground: dirt that was dug, blasted or dumped stays loose where it lands. Tracks and wheels press ruts into it,
 push it aside and pack it, so ruts get deeper for a few passes and then hold. A full truck sinks deeper than an empty
 one. Untouched ground is firm. A loose bed and two heaps lie ready near the parked machines (`LOOSE_BED` and

@@ -6,6 +6,7 @@ extends Node3D
 
 ## A tree became a falling log.
 signal felled(trunk: RigidBody3D)
+signal rammed(vehicle: RigidBody3D, pos: Vector3, speed: float)
 
 ## Solid trunks. Apart from the ground's layer, so rays at the ground pass through trees.
 const LAYER := 16
@@ -164,6 +165,7 @@ func _check_vehicle(vehicle: Vehicle) -> void:
 			var gap := Vehicle.gap(part, here)
 			var next := Vehicle.gap(part, soon)
 			if next < TRUNK_RADIUS * tree.size + RAM_GAP and gap - next > RAM_SPEED * LOOK_AHEAD:
+				rammed.emit(vehicle, point, velocity.length())
 				velocity.y = 0.0
 				# Moves along just ahead of the blade while it falls.
 				_topple(i, velocity.normalized(), velocity * 1.15, 1.0)
