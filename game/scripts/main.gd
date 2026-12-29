@@ -14,6 +14,7 @@ const WALK_HEIGHT := 4.6
 var terrain := DirtTerrain.new()
 var clods := ClodPool.new()
 var breaker := EarthBreaker.new()
+var dust := Dust.new()
 var camera := Camera3D.new()
 var dozer := Dozer.new()
 var truck := DumpTruck.new()
@@ -84,6 +85,8 @@ func _build_world() -> void:
 	add_child(terrain)
 	add_child(clods)
 	clods.setup(terrain, lump, LimitPanel.starting_limit())
+	add_child(dust)
+	dust.setup(clods, grain)
 	dozer.setup(terrain, clods, _parked(WorldMap.DOZER_START))
 	truck.setup(terrain, clods, _parked(WorldMap.TRUCK_START))
 	loader.setup(terrain, clods, _parked(WorldMap.LOADER_START))
@@ -143,14 +146,16 @@ func blast(pos: Vector3) -> void:
 	var batch := clods.take(mini(CLODS_PER_BLAST, ceili(clods.available() * 0.45)))
 	var spots: Array[Vector3] = []
 	var pieces: Array[ClodPool.Clod] = []
+	var packing := ClodPacking.new()
 	for clod in batch:
-		var spot := _find_spot(center, clod, spots, pieces)
+		var spot := _find_spot(center, clod, packing)
 		if spot == Vector3.INF:
 			clods.give_back(clod)
 		else:
 			clod.kind = terrain.loose.kind_below(spot)
 			spots.append(spot)
 			pieces.append(clod)
+	dust.blast(pos, CRATER_RADIUS, BLAST_SPEED, terrain.loose.kind_below(pos))
 	terrain.carve(center, CRATER_RADIUS)
 	var origin := center + Vector3.DOWN * CRATER_RADIUS * 0.5
 	for i in spots.size():
@@ -178,19 +183,15 @@ func _random_in_ball() -> Vector3:
 
 
 ## A buried point with room for the clod, or Vector3.INF. Crumbs may overlap: they never collide.
-func _find_spot(center: Vector3, clod: ClodPool.Clod, spots: Array[Vector3], pieces: Array[ClodPool.Clod]) -> Vector3:
+func _find_spot(center: Vector3, clod: ClodPool.Clod, packing: ClodPacking) -> Vector3:
 	for attempt in 8:
 		var spot := center + _random_in_ball() * CRATER_RADIUS * 0.95
 		if not terrain.is_solid(spot):
 			continue
 		if clod.size == ClodPool.Size.CRUMB:
 			return spot
-		var free := true
-		for i in spots.size():
-			if spot.distance_to(spots[i]) < (clod.radius + pieces[i].radius) * 0.8:
-				free = false
-				break
-		if free:
+		if packing.has_room(spot, clod.radius):
+			packing.add(spot, clod.radius)
 			return spot
 	return Vector3.INF
 

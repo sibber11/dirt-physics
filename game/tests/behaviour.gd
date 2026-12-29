@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run one scenario: Godot --headless --path game -s tests/behaviour.gd -- single [seed]
-## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll, soils, sandpit, jeep, melt. tests/run_all.sh runs them in parallel.
+## Scenarios: single, repeat, chain, stress, drive, push, fill, tumble, limit, starved, controls, gears, map, cliff, trees, grass, water, shrubs, truck, haul, catch, loader, scoop, serve, player, onfoot, cut, ram, raised, landing, heap, hung, soft, roll, soils, sandpit, jeep, melt, dust. tests/run_all.sh runs them in parallel.
 
 var failures := 0
 var main: Node3D
@@ -1786,6 +1786,29 @@ func _test_melt() -> void:
 	await ticks(60)
 	var later := volume(Vector3i(spot) - Vector3i(5, 5, 5), Vector3i(10, 12, 10))
 	check(absf(later - cut) < 0.01, "and the hole is not filled again, %.2f came back" % (later - cut))
+
+
+func _test_dust() -> void:
+	var dust: Dust = main.dust
+	check(dust.puffs_raised == 0 and dust.grit_thrown == 0, "untouched ground raises no dust")
+	main.blast(ground(0, 0))
+	var at_once := dust.puffs_raised
+	check(at_once == Dust.BLAST_PUFFS and dust.grit_thrown == Dust.BLAST_GRIT, "a blast raises %d puffs and %d grit" % [at_once, dust.grit_thrown])
+	await settle()
+	check(dust.puffs_raised > at_once, "landing and merging clods raise %d more" % (dust.puffs_raised - at_once))
+	var settled := dust.puffs_raised + dust.grit_thrown
+	await ticks(60)
+	check(dust.puffs_raised + dust.grit_thrown == settled, "settled ground raises no dust")
+
+	var raised := []
+	for kind in Soil.NAMES.size():
+		var before := dust.puffs_raised
+		main.clods.dusted.emit(ground(0, 25), Vector3.UP, 25.0, kind)
+		raised.append(dust.puffs_raised - before)
+	check(raised[Soil.Kind.WET] > 0 and raised[Soil.Kind.WET] < raised.min() + 1 and raised[Soil.Kind.DIRT] == raised.max(), "dust from dirt, wet dirt, sand, gravel: %s" % [raised])
+	var dry := dust.puffs_raised + dust.grit_thrown
+	main.clods.dusted.emit(Vector3(30, WorldMap.WATER_LEVEL - 1.0, WorldMap.river_z(30)), Vector3.UP, 25.0, Soil.Kind.DIRT)
+	check(dust.puffs_raised + dust.grit_thrown == dry, "no dust under water")
 
 
 ## Keys are handled once per drawn frame, which can take many ticks on a busy machine.

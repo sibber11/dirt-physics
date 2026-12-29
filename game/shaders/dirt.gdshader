@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode diffuse_lambert, specular_disabled;
 
+#include "soil_colors.gdshaderinc"
+
 // Terrain samples in world space; clods in object space so the pattern does not swim.
 uniform bool is_clod = false;
 uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
@@ -19,9 +21,6 @@ uniform vec3 grass_dark = vec3(0.045, 0.092, 0.016);
 uniform vec3 grass_light = vec3(0.125, 0.19, 0.038);
 instance uniform float tint = 1.0;
 instance uniform float kind = 0.0;
-
-const vec3 DAMP[4] = vec3[4](vec3(0.055, 0.031, 0.017), vec3(0.026, 0.017, 0.012), vec3(0.23, 0.165, 0.08), vec3(0.1, 0.1, 0.102));
-const vec3 DRY[4] = vec3[4](vec3(0.15, 0.095, 0.052), vec3(0.06, 0.04, 0.026), vec3(0.42, 0.32, 0.17), vec3(0.26, 0.25, 0.24));
 
 varying vec3 p;
 varying vec3 n;

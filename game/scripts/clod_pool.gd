@@ -6,6 +6,7 @@ extends Node3D
 
 ## A slab hit the ground. `normal` points out of the ground.
 signal struck(pos: Vector3, normal: Vector3, energy: float, velocity: Vector3)
+signal dusted(pos: Vector3, velocity: Vector3, dirt: float, kind: int)
 
 enum Size { CRUMB, LUMP, SLAB }
 
@@ -31,6 +32,9 @@ const PERCHED_TIME := 1.5
 const ROLLED_OFF_TIME := 2.0
 ## A slab breaks when a hit changes its speed by more than this in one tick.
 const BREAK_SPEED := 9.0
+const LANDING_SPEED := 5.0
+const LANDING_DUST := 0.5
+const MERGING_DUST := 0.3
 ## Seconds of typical pushing a slab survives; lumps last LUMP_TOUGHNESS times longer.
 const SLAB_STRENGTH := Vector2(1.0, 3.0)
 const LUMP_TOUGHNESS := 2.5
@@ -338,6 +342,7 @@ func crumble_out(dirt: float, pos: Vector3, velocity: Vector3, away := Vector3.Z
 	dirt_launched += used
 	clod.kind = kind
 	launch(clod, pos + away * clod.radius, velocity, used)
+	dusted.emit(pos, velocity, used, kind)
 	return used
 
 
@@ -512,11 +517,14 @@ func _physics_process(delta: float) -> void:
 				_release(clod)
 			continue
 		var velocity := body.linear_velocity
-		if clod.size == Size.SLAB and not was_loose:
+		if clod.size != Size.CRUMB and not was_loose:
 			var jolt := (velocity - clod.velocity + Vector3.DOWN * _gravity * -delta).length()
-			if jolt > BREAK_SPEED and _touches_ground(clod):
+			var breaks := clod.size == Size.SLAB and jolt > BREAK_SPEED
+			if jolt > LANDING_SPEED:
+				dusted.emit(pos + Vector3.DOWN * clod.radius, Vector3.UP, clod.dirt * LANDING_DUST, clod.kind)
+			if breaks and _touches_ground(clod):
 				struck.emit(pos + Vector3.DOWN * clod.radius, Vector3.UP, 0.5 * body.mass * jolt * jolt, clod.velocity)
-			if jolt > BREAK_SPEED and _break(clod, velocity):
+			if breaks and _break(clod, velocity):
 				live.remove_at(i)
 				continue
 		clod.velocity = velocity
@@ -632,6 +640,7 @@ func _deposit(pos: Vector3, dirt: float, kind: int) -> void:
 		if not hit.is_empty():
 			surface = hit.position
 			normal = hit.normal
+	dusted.emit(surface, normal, dirt * MERGING_DUST, kind)
 	_surplus += wanted - dirt
 	var mound := Mound.new()
 	mound.ground = surface

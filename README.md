@@ -36,6 +36,10 @@ Breaking ground: anything heavy that hits the ground hard enough breaks it into 
 bank or landing, falling trees, big chunks from a blast. Rolling, skidding and lying still break nothing.
 `earth_breaker.gd` decides from the impact energy; `STRENGTH` sets how tough the ground is.
 
+Dust: cut, blasted, landing and merging dirt raises dust and throws grit in the colour of its soil. Both are GPU particles
+for looks only: they carry no dirt and touch nothing. `dust.gd` has the amounts, `DUST` in `soil.gd` how dusty each soil is,
+`soil_colors.gdshaderinc` the colours that ground, clods and dust share.
+
 Loose ground: dirt that was dug, blasted or dumped stays loose where it lands. Tracks and wheels press ruts into it,
 push it aside and pack it, so ruts get deeper for a few passes and then hold. A full truck sinks deeper than an empty
 one. Untouched ground is firm. A loose bed and two heaps lie ready near the parked machines (`LOOSE_BED` and
