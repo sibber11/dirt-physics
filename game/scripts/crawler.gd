@@ -70,7 +70,14 @@ func _tool_in_ground(frame: Transform3D, width: float, z: float) -> bool:
 	return false
 
 
+func track_speeds() -> Vector2:
+	if grounded == 0:
+		return Vector2.ZERO
+	var spin := angular_velocity.dot(global_basis.y) * Tracks.X
+	return Vector2(forward_speed() - spin, forward_speed() + spin)
+
+
 func _roll(tracks: Tracks, delta: float) -> void:
 	if grounded > 0:
-		var spin := angular_velocity.dot(global_basis.y) * Tracks.X
-		tracks.roll((forward_speed() - spin) * delta, (forward_speed() + spin) * delta)
+		var moved := track_speeds() * delta
+		tracks.roll(moved.x, moved.y)

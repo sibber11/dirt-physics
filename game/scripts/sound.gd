@@ -31,10 +31,10 @@ var _random := RandomNumberGenerator.new()
 func setup(clods: ClodPool) -> void:
 	_making = WorkerThreadPool.add_task(SoundMaker.make)
 	for i in VOICES:
-		_voices.append(_make_player(DIRT_REACH))
+		_voices.append(make_player(DIRT_REACH))
 	for kind in Soil.NAMES.size():
 		var pour := Pour.new()
-		pour.player = _make_player(DIRT_REACH)
+		pour.player = make_player(DIRT_REACH)
 		_pours.append(pour)
 	clods.struck.connect(_thud)
 	clods.shattered.connect(_crumble)
@@ -69,7 +69,7 @@ func is_quiet() -> bool:
 	return voices_in_use() == 0 and not _pours.any(func(pour: Pour) -> bool: return pour.player.playing)
 
 
-func _make_player(reach: float) -> AudioStreamPlayer3D:
+func make_player(reach: float) -> AudioStreamPlayer3D:
 	var player := AudioStreamPlayer3D.new()
 	player.unit_size = reach
 	add_child(player)

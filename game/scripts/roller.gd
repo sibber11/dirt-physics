@@ -16,6 +16,7 @@ func _init() -> void:
 	side_x = 2.0
 	turn_radius = 8.0
 	engine.top_speed = [2.5, 4.5, 7.0]
+	engine.tone = 1.35
 	outlines = [Rect2(-2.7, -4.3, 5.4, 8.6)]
 	_add_box(self, Vector3(0, 2.5, 0), Vector3(4.0, 1.4, 5.0))
 	for z in RollerModel.DRUMS_Z:

@@ -11,6 +11,13 @@ const POURS: Array[Dictionary] = [
 	{grains = 380, pitch = Vector2(1300, 4200), seconds = 0.007, ring = 0.8, hiss = 0.12, hiss_pitch = 1200.0},
 ]
 
+const CLANKS := 5
+const ENGINE_SECONDS := 2.1
+const ENGINES := {
+	diesel = {cylinders = 6, thump = 78.0, thump_seconds = 0.012, knock = Vector2(500, 2200), knock_seconds = 0.006, knock_level = 0.8, uneven = 0.3},
+	petrol = {cylinders = 4, thump = 80.0, thump_seconds = 0.010, knock = Vector2(400, 1100), knock_seconds = 0.005, knock_level = 0.18, uneven = 0.15},
+}
+
 static var _made := {}
 
 var _random := RandomNumberGenerator.new()
@@ -40,6 +47,8 @@ func _make_all() -> Dictionary:
 		thud = _stream(_thud()),
 		crumbles = crumbles,
 		pours = pours,
+		engines = {diesel = _engine_loops(ENGINES.diesel), petrol = _engine_loops(ENGINES.petrol)},
+		clanks = _clanks(),
 	}
 
 
@@ -90,6 +99,44 @@ func _pour(soil: Dictionary) -> PackedFloat32Array:
 	var pitch: Vector2 = soil.pitch
 	for i in int(soil.grains):
 		_add_grain(samples, _random.randf() * POUR_SECONDS, _random.randf_range(pitch.x, pitch.y), soil.seconds * _random.randf_range(0.6, 1.6), pow(_random.randf(), 3.0), soil.ring)
+	return samples
+
+
+func _engine_loops(kind: Dictionary) -> Array[AudioStreamWAV]:
+	return [_stream(_engine(kind, VehicleEngine.IDLE), true), _stream(_engine(kind, VehicleEngine.FULL), true)]
+
+
+func _engine(kind: Dictionary, rpm: float) -> PackedFloat32Array:
+	var cycle := 2.0 * 60.0 / rpm
+	var samples := _silence(ENGINE_SECONDS)
+	var strengths: Array[float] = []
+	for i in int(kind.cylinders):
+		strengths.append(_random.randf_range(1.0 - kind.uneven, 1.0))
+	var knock: Vector2 = kind.knock
+	for i in roundi(ENGINE_SECONDS / cycle) * int(kind.cylinders):
+		var at: float = i * cycle / kind.cylinders
+		var strength: float = strengths[i % strengths.size()] * _random.randf_range(0.9, 1.0)
+		_add_grain(samples, at, kind.thump, kind.thump_seconds, strength, 1.0)
+		_add_grain(samples, at, _random.randf_range(knock.x, knock.y), kind.knock_seconds, strength * kind.knock_level, 0.0)
+	return samples
+
+
+func _clanks() -> AudioStreamRandomizer:
+	var mixed := AudioStreamRandomizer.new()
+	mixed.random_pitch = 1.08
+	mixed.random_volume_offset_db = 2.0
+	for i in CLANKS:
+		mixed.add_stream(-1, _stream(_clank()))
+	return mixed
+
+
+func _clank() -> PackedFloat32Array:
+	var samples := _silence(0.16)
+	var base := _random.randf_range(430.0, 620.0)
+	for overtone: float in [1.0, 2.76, 5.4]:
+		_add_grain(samples, 0.0, base * overtone, 0.022 / sqrt(overtone), 0.6 / overtone, 1.0)
+	_add_grain(samples, 0.0, 2400.0, 0.004, 0.7, 0.0)
+	_add_grain(samples, 0.03, 1500.0, 0.006, 0.3, 0.0)
 	return samples
 
 

@@ -16,6 +16,8 @@ func _init() -> void:
 	firmness = Vector2(0.3, 0.0)
 	soft_drag = 1.8
 	engine.top_speed = [10.0, 18.0, 28.0]
+	engine.fuel = &"petrol"
+	engine.tone = 2.3
 	outlines = [Rect2(-1.7, -3.5, 3.4, 7.0)]
 	_add_box(self, Vector3(0, 1.8, 0), Vector3(3.0, 1.1, 6.6))
 	_add_box(self, Vector3(0, 3.1, 0.3), Vector3(2.8, 1.6, 2.4))

@@ -1980,6 +1980,71 @@ func _test_sound() -> void:
 	await settle()
 
 
+func _test_engine() -> void:
+	var heard: EngineSound = main.engine_sound
+	while not main.sound.is_ready():
+		await physics_frame
+	await ticks(60)
+	main.dozer.throttle = 1.0
+	await ticks(30)
+	main.dozer.release()
+	check(not heard.is_playing() and heard.clanks_played == 0, "machines nobody sits in are silent")
+	await ticks(90)
+
+	for v: Vehicle in main.vehicles:
+		await stand(v.global_position.x + v.outlines[0].end.x + 1.0, v.global_position.z)
+		await tap(KEY_F)
+		await ticks(5)
+		check(main.vehicle == v and heard.is_playing(), "getting in starts the engine at %.2f of full volume" % heard.level)
+		await ticks(30)
+		var before := heard.clanks_played
+		await ticks(60)
+		var idle := heard.pitch()
+		var quiet := heard.volume()
+		check(is_equal_approx(idle, v.engine.tone) and before == heard.clanks_played, "idles at its own pitch %.2f" % idle)
+		var passed := 0.0
+		v.throttle = 1.0
+		press(KEY_W, true)
+		for i in 60:
+			await physics_frame
+			if v is Crawler:
+				var speeds: Vector2 = v.track_speeds().abs()
+				passed += (speeds.x + speeds.y) / 60.0 / EngineSound.PAD_LENGTH
+		check(absf(heard.pitch() / idle - v.engine.rpm / VehicleEngine.IDLE) < 0.1 and heard.volume() > quiet, "full throttle: %.0f rpm, pitch %.2f, volume %.2f to %.2f" % [v.engine.rpm, heard.pitch(), quiet, heard.volume()])
+		var clanks := heard.clanks_played - before
+		check(absf(clanks - passed) < 4.0, "%d clanks for %.1f track pads" % [clanks, passed])
+		press(KEY_W, false)
+		await ticks(60)
+		await tap(KEY_F)
+		await ticks(5)
+		check(heard.is_playing() and heard.level < 1.0, "getting out fades the engine")
+		await ticks(60)
+		check(not heard.is_playing(), "and then it is silent")
+
+	var d: Dozer = main.dozer
+	heard.set_physics_process(false)
+	heard.start(d)
+	d.set_physics_process(false)
+	d.throttle = 1.0
+	d.engine.rpm = VehicleEngine.FULL
+	var volumes: Array[float] = []
+	for load_dirt: float in [0.0, d.engine.pull[d.engine.gear - 1]]:
+		d.load_dirt = load_dirt
+		for i in 90:
+			heard._physics_process(1.0 / 60.0)
+		volumes.append(heard.volume())
+	check(volumes[1] > volumes[0] * 1.3, "a full load is louder: %.2f to %.2f" % volumes)
+	d.engine.rpm = VehicleEngine.BOGGED
+	heard._physics_process(1.0 / 60.0)
+	check(heard.pitch() < 0.7, "a bogged engine growls low, pitch %.2f" % heard.pitch())
+	d.release()
+	d.load_dirt = 0.0
+	d.set_physics_process(true)
+	heard.stop()
+	heard.set_physics_process(true)
+	await ticks(60)
+
+
 ## Keys are handled once per drawn frame, which can take many ticks on a busy machine.
 func tap(key: Key) -> void:
 	press(key, true)

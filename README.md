@@ -52,6 +52,9 @@ Sound: every sound is made in code when the game starts, by `sound_maker.gd`; th
 where they happen: blasts, slabs hitting the ground and crumbling, and a loop per soil that gets louder the more dirt moves.
 `default_bus_layout.tres` holds a limiter, so many blasts at once do not distort.
 
+Engines: `engine_sound.gd` plays the machine being driven. The pitch follows the rpm in `vehicle_engine.gd`, a load makes it
+louder and rougher, and every track pad that passes under the dozer or loader clanks. `tone` and `fuel` set each machine's voice.
+
 Loose ground: dirt that was dug, blasted or dumped stays loose where it lands. Tracks and wheels press ruts into it,
 push it aside and pack it, so ruts get deeper for a few passes and then hold. A full truck sinks deeper than an empty
 one. Untouched ground is firm. A loose bed and two heaps lie ready near the parked machines (`LOOSE_BED` and

@@ -15,6 +15,8 @@ const SPOOL_DOWN := 1000.0
 var top_speed: Array[float] = [5.0, 9.0, 13.0]
 ## Dirt (radius cubed) each gear can move at full engine speed.
 var pull: Array[float] = [32.0, 11.0, 6.0]
+var fuel := &"diesel"
+var tone := 1.0
 var gear := 2
 var rpm := IDLE
 

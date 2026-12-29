@@ -17,6 +17,7 @@ var clods := ClodPool.new()
 var breaker := EarthBreaker.new()
 var dust := Dust.new()
 var sound := Sound.new()
+var engine_sound := EngineSound.new()
 var landslides := Landslides.new()
 var camera := Camera3D.new()
 var dozer := Dozer.new()
@@ -92,6 +93,8 @@ func _build_world() -> void:
 	dust.setup(clods, grain)
 	add_child(sound)
 	sound.setup(clods)
+	add_child(engine_sound)
+	engine_sound.setup(sound)
 	landslides.setup(terrain)
 	landslides.slid.connect(dust.shed)
 	landslides.slid.connect(sound.shift_dirt)
@@ -290,11 +293,13 @@ func set_driving(on: bool) -> void:
 		if near == null:
 			return
 		vehicle = near
+		engine_sound.start(vehicle)
 		player.get_in()
 		_orbit = Vector2(0.0, -0.35)
 		_heading = _vehicle_heading()
 	else:
 		player.get_out(vehicle)
+		engine_sound.stop()
 		_look_from_camera()
 	vehicle.release()
 	driving = on

@@ -48,6 +48,7 @@ func _init() -> void:
 	side_x = DumpTruckModel.WHEEL_X
 	turn_radius = 9.0
 	engine.top_speed = [7.0, 12.0, 17.0]
+	engine.tone = 1.12
 	# A full bed is slow in third gear but never bogs down the engine.
 	engine.pull = [36.0, 18.0, 12.0]
 	outlines = [Rect2(-2.7, -4.6, 5.4, 9.2)]

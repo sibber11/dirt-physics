@@ -42,6 +42,7 @@ var _model := LoaderModel.new()
 
 func _init() -> void:
 	super()
+	engine.tone = 1.2
 	capacity = CAPACITY
 	heap = DirtHeap.new(Rect2(-LoaderModel.WIDTH / 2.0 + 0.1, -LoaderModel.DEPTH + 0.05, LoaderModel.WIDTH - 0.2, LoaderModel.DEPTH - 0.15),
 		[1.1, 1.1, 0.0, 1.7], HEAP_BULK)
