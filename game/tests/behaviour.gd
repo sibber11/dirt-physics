@@ -109,7 +109,7 @@ func _test_single() -> void:
 		var faces: PackedVector3Array = c.mesh.mesh.get_faces()
 		var volume := 0.0
 		for i in range(0, faces.size(), 3):
-			volume += faces[i].dot(faces[i + 2].cross(faces[i + 1])) / 6.0 * pow(c.radius, 3.0)
+			volume += faces[i].dot(faces[i + 2].cross(faces[i + 1])) / 6.0 * ClodPool.dirt_in(c.radius)
 		worst = maxf(worst, absf(c.body.mass / (volume * ClodPool.DENSITY * 3.0 / (4.0 * PI)) - 1.0))
 		heft.append(c.body.mass / pow(c.radius, 3.0))
 	check(worst < 0.01 and heft.max() > heft.min() * 1.5, "weight follows real volume within %.2f%%, thinnest to fullest shape %.2f to %.2f" % [worst * 100.0, heft.min(), heft.max()])
@@ -348,7 +348,7 @@ func _test_cut() -> void:
 	print("INFO  %d clods, radius median %.2f, largest %.2f, at most %d per tick, %d live, waiting %s" % [sizes.size(), sizes[sizes.size() / 2], sizes[-1], burst, most, d.blocked])
 	check(sizes.size() > 200, "the blade broke the ground into %d clods" % sizes.size())
 	check(sizes[-1] <= ClodPool.EARTH_RADIUS, "no clod from the blade is bigger than %.2f" % sizes[-1])
-	check(sizes[-1] > 0.6 and sizes[0] < 0.25, "sizes vary from %.2f to %.2f" % [sizes[0], sizes[-1]])
+	check(sizes[-1] > 0.42 and sizes[0] < 0.175, "sizes vary from %.2f to %.2f" % [sizes[0], sizes[-1]])
 	check(high < sizes.size() * 0.05, "%d of %d clods started above the old ground" % [high, sizes.size()])
 	check(inside == 0, "%d clods started inside the blade" % inside)
 	print("INFO  the hull broke %d holes while digging" % holes)
@@ -557,7 +557,7 @@ func _test_limit() -> void:
 	await settle()
 	check(pool.available() == 600, "grew back to %d" % pool.available())
 	var radii: Array = pool._all.values().map(func(c): return c.radius)
-	check(radii.min() < 0.2 and radii.max() > 1.4, "sizes still range %.2f to %.2f" % [radii.min(), radii.max()])
+	check(radii.min() < 0.14 and radii.max() > 0.98, "sizes still range %.2f to %.2f" % [radii.min(), radii.max()])
 
 
 ## Digging with almost no clods must slow down, not lose dirt.

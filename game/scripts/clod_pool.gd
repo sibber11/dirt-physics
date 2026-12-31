@@ -16,10 +16,11 @@ const EVERY_SIZE: Array[Size] = [Size.SLAB, Size.LUMP, Size.CRUMB]
 
 const LAYER := 2
 const CRUMB_LAYER := 8
-const MIN_RADIUS := 0.18
-const MAX_RADIUS := 1.6
-const LUMP_RADIUS := 0.4
-const SLAB_RADIUS := 0.9
+const MIN_RADIUS := 0.126
+const MAX_RADIUS := 1.12
+const LUMP_RADIUS := 0.28
+const SLAB_RADIUS := 0.63
+const DIRT_PER_CUBED_RADIUS := 1.4575
 ## Higher means more crumbs for each slab.
 const FRAGMENTATION := 1.6
 const STILL_SPEED := 0.6
@@ -61,16 +62,16 @@ const CELL_WAIT := 0.8
 const BUILDS_PER_TICK := 25
 ## Loose dirt is about 60% solid, so a pile looks as big as the hole it came from.
 const PACKING := 1.6
-## Weight of a ball of soil with radius 1. Each clod weighs this times its real volume.
+## Weight of a ball holding 1 dirt. Each clod weighs this times its dirt and the fullness of its shape.
 const DENSITY := 2.0
 ## Biggest clod that ground breaks into when it is cut or hit. Only blasts tear out slabs.
-const EARTH_RADIUS := 0.8
+const EARTH_RADIUS := 0.56
 ## Share of crumbs in broken ground, by number.
 const EARTH_CRUMBS := 0.3
 const PICKS := 4
 ## Biggest chunk when ground is loaded or poured out.
 const CHUNK_RADIUS := LUMP_RADIUS
-const LOOSE_PER_TICK := 12
+const LOOSE_PER_TICK := 24
 ## Broken dirt still waiting to become clods. Past this no more ground breaks.
 const MAX_LOOSE := 6.0
 const MOUND_STEPS := 16
@@ -87,7 +88,7 @@ class Clod:
 	var size: Size
 	var kind: int = Soil.Kind.DIRT
 	var shown_kind: int = Soil.Kind.DIRT
-	## Dirt carried, as radius cubed. Pieces of a broken slab share the slab's dirt.
+	## Dirt carried, see `dirt_in`. Pieces of a broken slab share the slab's dirt.
 	var dirt: float
 	var age: float
 	var still: float
@@ -226,6 +227,10 @@ static func _radius_at(u: float) -> float:
 	return MIN_RADIUS * pow(1.0 - u * (1.0 - tail), -1.0 / FRAGMENTATION)
 
 
+static func dirt_in(radius: float) -> float:
+	return DIRT_PER_CUBED_RADIUS * pow(radius, 3.0)
+
+
 func _make_clod(index: int) -> Clod:
 	# Golden ratio steps spread the sizes evenly, whatever the limit is.
 	var radius := _radius_at(fposmod((index + 0.5) * 0.618034, 1.0))
@@ -247,10 +252,10 @@ func _make_clod(index: int) -> Clod:
 	collider.shape = hull
 	clod.body = RigidBody3D.new()
 	clod.body.physics_material_override = _physics_material
-	clod.body.mass = DENSITY * pow(radius, 3.0) * _shapes.volumes[clod.size][shape]
+	clod.body.mass = DENSITY * dirt_in(radius) * _shapes.volumes[clod.size][shape]
 	clod.body.angular_damp = 3.0
 	# Air slows small pieces much more than big ones.
-	clod.body.linear_damp = clampf(0.09 / radius, 0.05, 0.5)
+	clod.body.linear_damp = clampf(0.063 / radius, 0.05, 0.5)
 	# A sleeping clod would hang in the air when the one under it merges.
 	clod.body.can_sleep = false
 	clod.body.add_child(collider)
@@ -297,7 +302,7 @@ func launch_soon(clod: Clod, pos: Vector3, velocity: Vector3, dirt: float) -> vo
 
 
 func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
-	clod.dirt = dirt if dirt > 0.0 else pow(clod.radius, 3.0)
+	clod.dirt = dirt if dirt > 0.0 else dirt_in(clod.radius)
 	if dirt <= 0.0:
 		dirt_launched += clod.dirt
 	clod.age = 0.0
@@ -319,14 +324,14 @@ func launch(clod: Clod, pos: Vector3, velocity: Vector3, dirt := -1.0) -> void:
 	clod.body.collision_mask = 0
 	clod.body.freeze = false
 	clod.body.linear_velocity = velocity
-	clod.body.angular_velocity = Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)) * minf(3.5 / clod.radius, 12.0)
+	clod.body.angular_velocity = Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)) * minf(2.45 / clod.radius, 12.0)
 	clod.body.show()
 	clod.body.reset_physics_interpolation()
 	live.append(clod)
 	launched += 1
 
 
-## Turns up to `dirt` (radius cubed) into one loose clod. Returns the dirt used, 0 if none is free.
+## Turns up to `dirt` into one loose clod. Returns the dirt used, 0 if none is free.
 func spill(dirt: float, pos: Vector3, velocity: Vector3, kind := Soil.Kind.DIRT) -> float:
 	var roll := randf()
 	var first := Size.LUMP if roll < 0.7 else (Size.CRUMB if roll < 0.9 else Size.SLAB)
@@ -334,7 +339,7 @@ func spill(dirt: float, pos: Vector3, velocity: Vector3, kind := Soil.Kind.DIRT)
 		if _free[size].is_empty():
 			continue
 		var clod: Clod = _free[size].back()
-		var full := pow(clod.radius, 3.0) / PACKING
+		var full := dirt_in(clod.radius) / PACKING
 		# Leftovers too small for a big clod go into a crumb.
 		if dirt < full and size != Size.CRUMB and not _free[Size.CRUMB].is_empty():
 			continue
@@ -359,7 +364,7 @@ func crumble_out(dirt: float, pos: Vector3, velocity: Vector3, away := Vector3.Z
 			break
 	if clod == null:
 		return 0.0
-	var used := minf(pow(clod.radius, 3.0) / PACKING, dirt)
+	var used := minf(dirt_in(clod.radius) / PACKING, dirt)
 	dirt_launched += used
 	clod.kind = kind
 	launch(clod, pos + away * clod.radius, velocity, used)
@@ -387,7 +392,7 @@ func _take_idle(size: Size, limit: float, dirt: float) -> Clod:
 	for attempt in mini(PICKS, list.size()):
 		var i := randi() % list.size()
 		var clod: Clod = list[i]
-		if clod.radius > limit or (size != Size.CRUMB and dirt < pow(clod.radius, 3.0) / PACKING):
+		if clod.radius > limit or (size != Size.CRUMB and dirt < dirt_in(clod.radius) / PACKING):
 			continue
 		if best < 0 or clod.radius > list[best].radius:
 			best = i

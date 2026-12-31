@@ -3,7 +3,7 @@ extends Node3D
 
 const CRATER_RADIUS := 7.0
 const CLODS_PER_BLAST := 100
-const CRUMBS_SHARE := 1.11
+const CRUMBS_SHARE := 2.22
 const BLAST_SPEED := 27.0
 const START_HEIGHT := 14.0
 const CHASE_DISTANCE := 19.0
@@ -184,8 +184,8 @@ func blast(pos: Vector3) -> void:
 		# Nothing is driven down into the ground.
 		dir = Vector3(dir.x, maxf(dir.y, 0.25), dir.z).normalized()
 		# Light pieces are thrown far, heavy slabs heave up and drop close by.
-		var throw := clampf(pow(0.5 / pieces[i].radius, 0.4), 0.6, 1.4)
-		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3), pow(pieces[i].radius, 3.0) * CRUMBS_SHARE)
+		var throw := clampf(pow(0.35 / pieces[i].radius, 0.4), 0.6, 1.4)
+		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3), ClodPool.dirt_in(pieces[i].radius) * CRUMBS_SHARE)
 	for each in vehicles:
 		each.hit_by_blast(pos, CRATER_RADIUS)
 	player.hit_by_blast(pos, CRATER_RADIUS)

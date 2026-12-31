@@ -11,7 +11,7 @@ const DRAG: Array[float] = [0.0, 1.5, 1.2, 0.1]
 const CRUMBLE: Array[float] = [0.2, 0.05, 0.1, 0.35]
 const REPOSE: Array[float] = [1.1, 1.3, 0.85, 1.0]
 const FIRM_SLOPE: Array[float] = [1.7, 1.5, 0.95, 1.2]
-const CHUNK_LIMIT: Array[float] = [0.8, 0.8, 0.5, 0.45]
+const CHUNK_LIMIT: Array[float] = [0.56, 0.56, 0.35, 0.315]
 const DUST: Array[float] = [1.0, 0.15, 0.8, 0.5]
 
 

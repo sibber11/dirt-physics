@@ -19,7 +19,7 @@ const TIP_SPEED := 0.8
 const SLIDE_ANGLE := 0.4
 ## Ticks between two bites of the ground, chunks thrown into the bed per tick, and their time in the air:
 ## long enough to clear the tailgate from close by.
-const THROWS_PER_TICK := 6
+const THROWS_PER_TICK := 12
 const THROW_TIME := 1.4
 const BITE_EVERY := 15
 ## Half size of a bite. The depth is mostly above the ground, for piles.

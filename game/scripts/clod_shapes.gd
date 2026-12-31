@@ -1,6 +1,6 @@
 class_name ClodShapes
 extends RefCounted
-## Broken-soil shapes: random fracture planes cut a blob, which is then stretched and roughened.
+## Broken-soil shapes: a few deep fracture planes cut a blob, which is then stretched and roughened.
 ## Every shape has a mean radius of about 1 and comes in three levels of detail.
 
 const COUNT := 40
@@ -85,6 +85,11 @@ static func _icosphere(subdivisions: int) -> Array:
 
 
 class _Cutter:
+	const FACE_NUDGE := 0.22
+	const LONGEST_CORNER := 1.2
+	const ROUGHNESS := 0.1
+	const GOLDEN_ANGLE := 2.399963
+
 	var _normals: Array[Vector3] = []
 	var _depths: Array[float] = []
 	var _stretch: Vector3
@@ -97,21 +102,30 @@ class _Cutter:
 		_noise.seed = shape_seed
 		_noise.frequency = 1.6
 		_noise.fractal_octaves = 4
-		for i in rng.randi_range(8, 14):
-			_normals.append(Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized())
-			_depths.append(rng.randf_range(0.55, 0.95))
+		var faces := rng.randi_range(5, 7)
+		var turn := Basis.from_euler(Vector3(rng.randf(), rng.randf(), rng.randf()) * TAU)
+		for i in faces:
+			var nudge := Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * FACE_NUDGE
+			_normals.append(turn * (_evenly_spread(i, faces) + nudge).normalized())
+			_depths.append(rng.randf_range(0.45, 0.8))
 		match shape_seed % 4:
 			0: _stretch = Vector3(1.25, rng.randf_range(0.45, 0.6), 1.1) # slab
 			1: _stretch = Vector3(1.5, 0.8, rng.randf_range(0.7, 0.9)) # splinter
-			_: _stretch = Vector3(rng.randf_range(0.9, 1.15), rng.randf_range(0.8, 1.0), 1.0) # block
+			_: _stretch = Vector3(rng.randf_range(1.0, 1.35), rng.randf_range(0.65, 0.9), 1.0) # block
 		var total := 0.0
 		var ball := ClodShapes._icosphere(1)
 		for dir: Vector3 in ball[0]:
 			total += pow(point(dir).length(), 3.0)
 		_scale = pow(total / ball[0].size(), -1.0 / 3.0)
 
+	static func _evenly_spread(index: int, count: int) -> Vector3:
+		var height := 1.0 - 2.0 * (index + 0.5) / count
+		var across := sqrt(1.0 - height * height)
+		var around := index * GOLDEN_ANGLE
+		return Vector3(cos(around) * across, height, sin(around) * across)
+
 	func point(dir: Vector3) -> Vector3:
-		var rough := 1.0 + 0.16 * _noise.get_noise_3dv(dir)
+		var rough := 1.0 + ROUGHNESS * _noise.get_noise_3dv(dir)
 		return dir * _cut(dir).x * rough * _stretch * _scale
 
 	## 1 on the face that used to be the dry ground surface, 0 on fresh breaks.
@@ -120,7 +134,7 @@ class _Cutter:
 
 	## x: distance to the nearest fracture plane, y: which plane.
 	func _cut(dir: Vector3) -> Vector2:
-		var best := Vector2(1.1, -1)
+		var best := Vector2(LONGEST_CORNER, -1)
 		for i in _normals.size():
 			var facing := dir.dot(_normals[i])
 			if facing > 0.01 and _depths[i] / facing < best.x:
