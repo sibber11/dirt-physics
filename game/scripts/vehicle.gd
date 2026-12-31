@@ -3,20 +3,21 @@ extends RigidBody3D
 ## Shared by everything that drives: suspension, water, blasts and the edge of the arena.
 ## Subclasses add the machine. Forward is -Z, y = 0 is the bottom of the tracks or wheels.
 
+const JUMP := 2.0
+const DIRT_REACH := 12.0
 const LAYER := 32
 const GRIP := 1.1
 const RESPONSE := 12.0
 ## Share of the speed the driver asks for that presses against a bank.
 const SHOVE := 0.6
-const POURS_PER_TICK := 7
 const PRESS_EVERY := 4
 const PACK_DISTANCE := 5.0
 const CRUMBS := 0.25
-## Room a full heap must have again before it takes more ground.
+## Share of the load a full vehicle must lose before it takes more ground.
 const REFILL := 0.4
 ## Slowdown per unit of water over the tracks. It levels off, so deep water never stops a vehicle.
 const WADING_DRAG := 0.67
-## Dirt here is radius cubed, as in ClodPool, so a sphere's volume is this many times larger.
+## Dirt here is radius cubed, so a sphere's volume is this many times larger.
 const VOLUME_PER_DIRT := 4.18879
 
 ## Driver input, each from -1 to 1.
@@ -27,19 +28,12 @@ var lift := 0.0
 var tipping := false
 ## Dirt that holds the vehicle back: carried, or pushed in front of the blade.
 var load_dirt := 0.0
-## The load of a vehicle that carries dirt.
-var heap: DirtHeap
-## A full heap only takes chunks this far in from its front edge.
-var heap_depth := 0.0
-## Dirt per second on its way in that is given up as missed.
-var expect_loss := 0.8
-var _expected := 0.0
+var load_kind: int = Soil.Kind.DIRT
 var _full := false
 ## Dirt, as radius cubed, that the vehicle can carry.
 var capacity := 0.0
-## Dirt taken straight from the ground, and dirt dropped again as clods.
-var dug := 0.0
-var dumped := 0.0
+var digs_until := 0.0
+var cut_dirt := 0.0
 var grounded := 0
 ## Depth of the vehicle's bottom below the water, 0 on dry land.
 var wading := 0.0
@@ -58,25 +52,22 @@ var firmness := Vector2(0.55, 0.35)
 var soft_drag := 0.8
 var travel := PackedFloat32Array()
 
+var machine: GpuDirt.Machine
+var _pose: Transform3D
+var _tool_pose: Transform3D
 var _terrain: DirtTerrain
-var _clods: ClodPool
 var _start: Vector3
 var _waiting := true
 var _tick := 0
-var _tidy_at := 0
 var _feet: Array[Array] = [[], []]
 var _crumbs := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
-func setup(terrain: DirtTerrain, clods: ClodPool, start: Vector3) -> void:
+func setup(terrain: DirtTerrain, start: Vector3) -> void:
 	_terrain = terrain
-	_clods = clods
 	_start = start
 	position = start
-	if heap != null:
-		heap.setup(clods)
-		add_child(heap)
 
 
 func _init() -> void:
@@ -87,7 +78,7 @@ func _init() -> void:
 	can_sleep = false
 	freeze = true
 	# Clods bounce off vehicles but cannot push them; their weight is felt through load_dirt.
-	collision_layer = ClodPool.LAYER | LAYER
+	collision_layer = LAYER
 	collision_mask = DirtTerrain.LAYER | Trees.LAYER | LAYER
 	physics_material_override = PhysicsMaterial.new()
 	physics_material_override.friction = 0.3
@@ -140,50 +131,11 @@ func release() -> void:
 
 
 func load_name() -> String:
-	return " of " + Soil.NAMES[heap.kind] if heap.dirt > 0.0 else ""
+	return " of " + Soil.NAMES[load_kind] if load_dirt > 0.0 else ""
 
 
 func room() -> float:
 	return maxf(0.0, capacity - load_dirt)
-
-
-## Lets loose clods land in the heap, and dirt that runs over its edge fall out as chunks.
-## While `shaken`, the heap slides out over its lowest edge.
-func _work_heap(frame: Transform3D, box: AABB, shaken: bool, delta: float) -> void:
-	if not shaken:
-		var landed := heap.board(frame, box, linear_velocity, heap_depth if _full else 0.0)
-		_expected = maxf(0.0, _expected - landed - expect_loss * delta)
-	dumped += heap.step(frame, linear_velocity, _gravity, delta, shaken)
-	dumped += heap.pour(POURS_PER_TICK, frame, linear_velocity)
-	load_dirt = heap.dirt + heap.falling
-	# A little dirt always trickles off a full heap; that must not start the digging again.
-	_full = room() < (REFILL if _full else 0.05)
-
-
-## Whether there is room for more dirt than what is already on its way in.
-func _wants_dirt() -> bool:
-	return not _full and room() - _expected > 0.0
-
-
-## Cuts a box out of the ground and returns its dirt. Slivers left hanging are cleared a bit later.
-func _cut(frame: Transform3D, half: Vector3) -> float:
-	var dirt := _terrain.scoop(frame, half) / VOLUME_PER_DIRT
-	if dirt > 0.05 and _tidy_at < _tick:
-		_tidy_at = _tick + 45
-	return dirt
-
-
-## Breaks a box of ground and returns its dirt, which is now on its way into the heap.
-func _take_ground(frame: Transform3D, half: Vector3) -> float:
-	var dirt := _cut(frame, half)
-	_expected += dirt
-	dug += dirt
-	return dirt
-
-
-## Where the machine digs.
-func _work_spot() -> Vector3:
-	return global_position
 
 
 static func _add_box(body: PhysicsBody3D, center: Vector3, size: Vector3) -> void:
@@ -261,8 +213,81 @@ func _physics_process(delta: float) -> void:
 	if _tick % PRESS_EVERY == 0:
 		_press_ground(delta * PRESS_EVERY)
 	_work(delta)
-	if _tick == _tidy_at:
-		_terrain.tidy(_work_spot())
+	if machine != null:
+		_feel_dirt(delta)
+		_meet_dirt(delta)
+
+
+func _meet_dirt(delta: float) -> void:
+	var was_busy := machine.is_busy
+	machine.is_busy = _is_busy()
+	if not (machine.is_busy or was_busy or machine.reach == 0.0):
+		return
+	var pose := _next_pose(delta)
+	var tool_pose := pose * _tool_frame()
+	if not machine.is_busy or pose.origin.distance_to(_pose.origin) > JUMP or tool_pose.origin.distance_to(_tool_pose.origin) > JUMP:
+		_pose = pose
+		_tool_pose = tool_pose
+	machine.center = pose.origin
+	machine.reach = DIRT_REACH
+	machine.velocity = linear_velocity
+	machine.place(_solids(pose), _pile(tool_pose), _blade(tool_pose), _spout(tool_pose))
+	_pose = pose
+	_tool_pose = tool_pose
+
+
+func _feel_dirt(_delta: float) -> void:
+	cut_dirt += (machine.cut_firm + machine.cut_loose * DirtTerrain.LOOSE_FILL) / VOLUME_PER_DIRT
+	if capacity > 0.0:
+		load_dirt = machine.load_dirt / VOLUME_PER_DIRT
+		load_kind = machine.load_kind
+		_full = load_dirt > (capacity * (1.0 - REFILL) if _full else digs_until)
+
+
+func _tool_frame() -> Transform3D:
+	return Transform3D.IDENTITY
+
+
+func _is_busy() -> bool:
+	return linear_velocity.length() > 0.05 or angular_velocity.length() > 0.02 or lift != 0.0
+
+
+func _next_pose(delta: float) -> Transform3D:
+	var spin := angular_velocity.length()
+	var turned := Basis(angular_velocity / spin, spin * delta) * global_basis if spin > 0.0001 else global_basis
+	var middle := global_transform * center_of_mass + linear_velocity * delta
+	return Transform3D(turned, middle - turned * center_of_mass)
+
+
+func _solids(pose: Transform3D) -> Array[GpuDirt.Solid]:
+	return _boxes_of(self, _pose, pose)
+
+
+func _pile(_tool_at: Transform3D) -> GpuDirt.Solid:
+	return GpuDirt.Solid.new()
+
+
+func _blade(_tool_at: Transform3D) -> GpuDirt.Solid:
+	return GpuDirt.Solid.new()
+
+
+func _spout(_tool_at: Transform3D) -> GpuDirt.Solid:
+	return GpuDirt.Solid.new()
+
+
+static func _container(box: AABB, frame: Transform3D) -> GpuDirt.Solid:
+	var solid := GpuDirt.Solid.new(box, frame, frame)
+	solid.holds = true
+	return solid
+
+
+static func _boxes_of(body: PhysicsBody3D, before: Transform3D, after: Transform3D) -> Array[GpuDirt.Solid]:
+	var solids: Array[GpuDirt.Solid] = []
+	for child in body.get_children():
+		if child is CollisionShape3D and child.shape is BoxShape3D:
+			var size := (child.shape as BoxShape3D).size
+			solids.append(GpuDirt.Solid.new(AABB(-size / 2.0, size), before * child.transform, after * child.transform))
+	return solids
 
 
 ## Sprung contact points under both sides. Each pulls towards the speed its track or wheel should have.
@@ -326,10 +351,10 @@ func _press_ground(delta: float) -> void:
 			feet.reverse()
 			ahead = -ahead
 		_crumbs += _terrain.loose.press(feet, out, ahead, limit, share)
-		if _crumbs > CRUMBS and _clods.can_loosen():
+		if _crumbs > CRUMBS:
 			var edge := feet[0] + out * LooseGround.RIM.x + Vector3.UP * 0.4
 			rut_dirt += _crumbs / VOLUME_PER_DIRT
-			_clods.loosen(_crumbs / VOLUME_PER_DIRT, Transform3D(Basis.IDENTITY, edge), Vector3(0.4, 0.2, 0.4), out * 1.5 + Vector3.UP * 1.5, ClodPool.CHUNK_RADIUS, _terrain.loose.kind_at(feet[0]))
+			_terrain.shed(_crumbs, Transform3D(Basis.IDENTITY, edge), Vector3(0.4, 0.2, 0.4), out * 1.5 + Vector3.UP * 1.5, _terrain.loose.kind_at(feet[0]))
 			_crumbs = 0.0
 
 

@@ -158,8 +158,6 @@ func _is_busy() -> bool:
 	return not (_dirty.is_empty() and _later.is_empty())
 
 
-## Hides the plants of a cell whose ground is gone or buried. The voxels decide, not the
-## reported sphere: a blade's reach is as tall as it is wide, but it only cuts a thin layer.
 func _check(cell: int, touched: Dictionary) -> void:
 	for i in range(_first[cell], _first[cell + 1]):
 		if not _shown[i] or absf(_terrain.distance_at(_spots[i])) < TOLERANCE:

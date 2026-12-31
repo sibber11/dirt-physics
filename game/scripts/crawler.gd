@@ -3,13 +3,12 @@ extends Vehicle
 ## A vehicle on tracks with a solid tool in front: the dozer's blade, the loader's bucket.
 
 const TURN_SPEED := 1.1
+const TRACKS := AABB(Vector3(-2.9, 0, -3.95), Vector3(5.8, 2.6, 7.9))
 ## Dirt that slows turning the most.
 const FULL_LOAD := 22.0
-## Distance the tool travels between cuts.
-const CUT_STEP := 0.6
 
+var deepest_cut := 0.0
 var _tool := AnimatableBody3D.new()
-var _last_cut := Vector3.INF
 
 
 func _init() -> void:
@@ -17,16 +16,11 @@ func _init() -> void:
 	side_x = Tracks.X
 	_tool.top_level = true
 	_tool.sync_to_physics = false
-	_tool.collision_layer = ClodPool.LAYER | LAYER
+	_tool.collision_layer = LAYER
 	_tool.collision_mask = 0
 	add_child(_tool)
 	# The tool blocks other vehicles, not its own.
 	add_collision_exception_with(_tool)
-
-
-func flip_upright() -> void:
-	super()
-	_last_cut = Vector3.INF
 
 
 ## Tracks turn on the spot, slower with a heavy load.
@@ -35,39 +29,31 @@ func _target_spin() -> float:
 	return -steer * TURN_SPEED * (1.0 - 0.4 * push)
 
 
-## Average height of the ground at `z` above the bottom of the tracks, or -INF if there is none.
+func _solids(pose: Transform3D) -> Array[GpuDirt.Solid]:
+	var solids := super(pose)
+	solids.append(GpuDirt.Solid.new(TRACKS, _pose, pose))
+	solids.append_array(_boxes_of(_tool, _tool_pose, pose * _tool_frame()))
+	return solids
+
+
+func _is_cutting() -> bool:
+	return forward_speed() > -0.3 and (forward_speed() > 0.5 or throttle > 0.0 or steer != 0.0 or lift < 0.0)
+
+
 func _ground_at(z: float) -> float:
 	var total := 0.0
-	var hits := 0
 	for x: float in [-2.8, 0.0, 2.8]:
-		var hit := _terrain.raycast_down(global_transform * Vector3(x, 6.0, z), 12.0)
-		if not hit.is_empty():
-			total += to_local(hit.position).y
-			hits += 1
-	return total / hits if hits > 0 else -INF
+		var spot := global_transform * Vector3(x, 0.0, z)
+		var floor_height := _terrain.floor_of(DirtTerrain.cell_at(spot.x, spot.z))
+		spot.y = maxf(_terrain.height_at(spot.x, spot.z), floor_height + deepest_cut)
+		total += to_local(spot).y / 3.0
+	return total
 
 
 func _place_tool(frame: Transform3D, delta: float) -> void:
 	# The collider reaches its place at the end of this step, so aim where the vehicle will be.
 	frame.origin += (linear_velocity + angular_velocity.cross(frame.origin - global_transform * center_of_mass)) * delta
 	_tool.global_transform = frame
-
-
-## Whether the tool has moved far enough since the last cut for another one.
-func _cut_due(spot: Vector3) -> bool:
-	# A cut reaches up from the tool, which is down into the ground when the vehicle is overturned.
-	if global_basis.y.y < 0.5:
-		return false
-	return _last_cut == Vector3.INF or spot.distance_to(_last_cut) > CUT_STEP
-
-
-## Whether the tool is being pushed into ground, `width` wide and in front of its frame at `z`.
-func _tool_in_ground(frame: Transform3D, width: float, z: float) -> bool:
-	for y: float in [0.5, 1.6]:
-		for x: float in [-0.4, 0.0, 0.4]:
-			if _terrain.is_solid(frame * Vector3(x * width, y, z)):
-				return true
-	return false
 
 
 func track_speeds() -> Vector2:

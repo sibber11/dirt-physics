@@ -74,5 +74,5 @@ func _run() -> void:
 	await shot("2_blast")
 	await create_timer(1.0).timeout
 	await shot("3_landing")
-	print("merged %d lost %d live %d" % [main.clods.merged, main.clods.lost, main.clods.live.size()])
+	print("lost %d live %d" % [main.gpu_dirt.lost, main.gpu_dirt.live])
 	quit()

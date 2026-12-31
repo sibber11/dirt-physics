@@ -33,7 +33,7 @@ const LOADER_START := Vector2(30, 10)
 const ROLLER_START := Vector2(17.5, 31)
 const JEEP_START := Vector2(8, 28)
 ## Behind the dozer, close enough to get in and inside the ground kept clear of shrubs around it.
-const PLAYER_START := Vector2(13.5, 23)
+const PLAYER_START := Vector2(14, 22.5)
 const LOOSE_BED := Rect2(21, 32, 12, 16)
 const LOOSE_BED_DEPTH := 1.4
 const LOOSE_HEAPS: Array[Vector3] = [Vector3(28, -10, 5.0), Vector3(29, -20, 6.5)]

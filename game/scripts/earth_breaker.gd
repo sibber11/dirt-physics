@@ -5,7 +5,7 @@ extends Node
 
 signal bumped(body: RigidBody3D, pos: Vector3, jolt: float)
 
-## Impact energy the ground takes without breaking. Falling trees and slabs pass it when
+## Impact energy the ground takes without breaking. Falling trees pass it when
 ## they land hard; vehicles have to run into the ground, not roll over it.
 const STRENGTH := 120.0
 ## Vehicles are wide, which spreads the hit: a bank takes this many times more from them, and the
@@ -21,7 +21,7 @@ const HUNG_UP := 1.0
 const HUNG_TICKS := 30
 ## A hit at a flatter angle than this (sine) skids over the ground instead of breaking it.
 const SKID := 0.5
-## Half size of the hole at STRENGTH and at its largest. A voxel is 1 wide, so smaller holes would not show.
+## Half size of the hole at STRENGTH and at its largest.
 const HOLE := Vector2(0.6, 1.4)
 ## Holes one hit can make, and how far apart they are.
 const HOLES_PER_HIT := 3
@@ -33,8 +33,6 @@ const REST := 5
 const MAX_CONTACTS := 12
 ## Part of the hitting speed that broken dirt keeps.
 const CARRY := 0.3
-const TIDY_AFTER := 45
-const TIDY_GAP := 5.0
 const BUMP_SPEED := 2.5
 const BUMP_REST := 20
 
@@ -49,21 +47,15 @@ class Watched:
 	var stuck := 0
 
 var broken := 0
-var dirt_broken := 0.0
 var _terrain: DirtTerrain
-var _clods: ClodPool
 var _watched: Array[Watched] = []
 var _tick := 0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var _holes_left := HOLES_PER_TICK
-## Holes to clear of hanging slivers, as [tick, position].
-var _untidy: Array[Array] = []
 
 
-func setup(terrain: DirtTerrain, clods: ClodPool) -> void:
+func setup(terrain: DirtTerrain) -> void:
 	_terrain = terrain
-	_clods = clods
-	clods.struck.connect(strike)
 
 
 func watch(body: RigidBody3D) -> void:
@@ -89,8 +81,6 @@ func _physics_process(delta: float) -> void:
 		_feel_bump(entry, delta)
 		entry.velocity = entry.body.linear_velocity
 		entry.spin = entry.body.angular_velocity
-	while not _untidy.is_empty() and _untidy[0][0] <= _tick:
-		_terrain.tidy(_untidy.pop_front()[1])
 
 
 func _feel_bump(entry: Watched, delta: float) -> void:
@@ -122,7 +112,7 @@ func _check(entry: Watched) -> void:
 	for i in count:
 		if hits.size() >= HOLES_PER_HIT:
 			break
-		if state.get_contact_collider_object(i) != _terrain:
+		if not _terrain.is_ground(state.get_contact_collider_object(i)):
 			continue
 		var pos := state.get_contact_local_position(i)
 		var normal := state.get_contact_local_normal(i)
@@ -152,9 +142,9 @@ func _gets_nowhere(vehicle: Vehicle) -> bool:
 
 ## Breaks the ground at a point if the hit is hard enough. `normal` points out of the ground.
 func strike(pos: Vector3, normal: Vector3, energy: float, velocity: Vector3) -> bool:
-	if energy < STRENGTH or _holes_left <= 0 or not _clods.can_loosen():
+	if energy < STRENGTH or _holes_left <= 0:
 		return false
-	# The collider lags behind the voxels: skip ground that is already gone.
+	# The collider lags behind the ground: skip what is already gone.
 	if not _terrain.is_solid(pos - normal * 0.7) or not _terrain.contains(pos, 5.0):
 		return false
 	var size := minf(HOLE.x * pow(energy / STRENGTH, 1.0 / 3.0), HOLE.y)
@@ -166,8 +156,5 @@ func strike(pos: Vector3, normal: Vector3, energy: float, velocity: Vector3) -> 
 		return false
 	_holes_left -= 1
 	broken += 1
-	dirt_broken += dirt
-	_clods.loosen(dirt, frame, half, velocity.slide(normal) * CARRY + normal * 2.0, ClodPool.EARTH_RADIUS, _terrain.dug_kind)
-	if _untidy.all(func(due: Array) -> bool: return due[1].distance_to(pos) > TIDY_GAP):
-		_untidy.append([_tick + TIDY_AFTER, pos])
+	_terrain.shed(dirt * Vehicle.VOLUME_PER_DIRT, frame, half, velocity.slide(normal) * CARRY + normal * 2.0, _terrain.dug_kind)
 	return true

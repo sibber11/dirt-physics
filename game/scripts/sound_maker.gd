@@ -2,7 +2,6 @@ class_name SoundMaker
 extends RefCounted
 
 const RATE := 22050
-const CRUMBLES := 4
 const POUR_SECONDS := 2.0
 const POURS: Array[Dictionary] = [
 	{grains = 420, pitch = Vector2(250, 1400), seconds = 0.014, ring = 0.0, hiss = 0.25, hiss_pitch = 700.0},
@@ -38,17 +37,12 @@ static func make() -> void:
 func _make_all() -> Dictionary:
 	_random.seed = 11
 	var blast := _blast()
-	var crumbles: Array[AudioStreamWAV] = []
-	for i in CRUMBLES:
-		crumbles.append(_stream(_crumble()))
 	var pours: Array[AudioStreamWAV] = []
 	for kind in POURS.size():
 		pours.append(_stream(_pour(POURS[kind]), true))
 	return {
 		blast = _stream(blast),
 		sunken_blast = _stream(_lowpass(_lowpass(blast, 260.0), 260.0)),
-		thud = _stream(_thud()),
-		crumbles = crumbles,
 		pours = pours,
 		engines = {diesel = _engine_loops(ENGINES.diesel), petrol = _engine_loops(ENGINES.petrol)},
 		clanks = _clanks(),
@@ -76,26 +70,6 @@ func _blast() -> PackedFloat32Array:
 		turn += TAU * (30.0 + 65.0 * sweep) / RATE
 		var crack := noise * exp(-t * 38.0)
 		samples[i] = tanh(crack + body * 4.0 * exp(-t * 4.0) + rumble * 9.0 * exp(-t * 1.6) * minf(1.0, t * 12.0) + sin(turn) * 1.1 * exp(-t * 3.2))
-	return samples
-
-
-func _thud() -> PackedFloat32Array:
-	var samples := _silence(0.6)
-	var dirt := 0.0
-	var turn := 0.0
-	for i in samples.size():
-		var t := float(i) / RATE
-		dirt += (_random.randf_range(-1.0, 1.0) - dirt) * _follow(420.0)
-		turn += TAU * (48.0 + 90.0 * exp(-t * 28.0)) / RATE
-		samples[i] = sin(turn) * exp(-t * 10.0) + dirt * 3.0 * exp(-t * 18.0)
-	return samples
-
-
-func _crumble() -> PackedFloat32Array:
-	var samples := _silence(1.0)
-	for i in 90:
-		var late := pow(_random.randf(), 2.0)
-		_add_grain(samples, late * 0.8, _random.randf_range(200.0, 1800.0), _random.randf_range(0.008, 0.03), pow(_random.randf(), 2.0) * (1.0 - late * 0.7), 0.0)
 	return samples
 
 

@@ -9,7 +9,7 @@ var _armed := false
 func _init() -> void:
 	mass = 1.0
 	collision_layer = 4
-	collision_mask = DirtTerrain.LAYER | ClodPool.LAYER
+	collision_mask = DirtTerrain.LAYER | Trees.LOG_LAYER | Vehicle.LAYER
 	continuous_cd = true
 	angular_damp = 3.0
 	var shape := CapsuleShape3D.new()

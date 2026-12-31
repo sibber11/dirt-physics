@@ -1,16 +1,22 @@
 const uint TABLE = 1u << 18;
 
+const int MACHINES = 5;
+const int KINDS = 4;
+const uint SHIFTS = 32u;
+
 struct DigState {
 	uint live;
 	uint awake;
 	int spare;
 	uint tiles_on;
-	uint load;
 	uint moving;
 	uint lost;
-	uint cut_firm;
-	uint cut_loose;
 	uint crowded;
+	uint load[MACHINES * KINDS];
+	uint cut_firm[MACHINES];
+	uint cut_loose[MACHINES];
+	uint shifts;
+	vec4 shifted[SHIFTS * 2u];
 };
 
 const uint BLOCK = 512u;
@@ -18,6 +24,8 @@ const int BOXES = 8;
 const int SUBSTEPS = 4;
 const int PILE_BOX = SUBSTEPS * BOXES;
 const int CUT_BOX = PILE_BOX + 1;
+const int SPOUT_BOX = CUT_BOX + 1;
+const int BOXES_PER_MACHINE = SPOUT_BOX + 1;
 const float CELL = 0.64;
 const float SMALLEST = 0.13;
 const float BIGGEST = 0.28;
@@ -30,11 +38,15 @@ const int TILES = GRID / TILE;
 const uint TILE_COUNT = uint(TILES * TILES);
 const uint TILE_CELLS = uint(TILE * TILE);
 const uint TILE_ACTIVE = 60u;
-const int PATCH = 65;
+const int CHUNK = 64;
+const int CHUNKS = GRID / CHUNK;
+const int CHUNK_POINTS = CHUNK + 1;
 const float LOOSE_FILL = 0.8;
+const float BARE = 0.02;
 const float DIRT_PER_CUBE = 5.585;
 const float CHANGE_UNITS = 1048576.0;
 const float DIRT_UNITS = 4096.0;
+const float SHIFT_DIRT = 0.1;
 
 struct Box {
 	mat4 into;
@@ -69,21 +81,34 @@ layout(set = 0, binding = 22, std430) restrict buffer Change { int change[]; };
 layout(set = 0, binding = 23, std430) restrict buffer Flow { vec2 flow[]; };
 layout(set = 0, binding = 24, std430) restrict buffer Pending { float pending[]; };
 layout(set = 0, binding = 25, std430) restrict buffer Tiles { uint tile_changed[576]; uint tile_cut[576]; uint tile_ids[576]; };
-layout(set = 0, binding = 26, std430) restrict buffer Patch { vec4 patch_from_world; float patch_heights[]; };
+layout(set = 0, binding = 26, std430) restrict buffer Tops { float tops[]; };
 layout(set = 0, binding = 27, rgba32f) uniform restrict writeonly image2D surface;
+layout(set = 0, binding = 28, std430) restrict readonly buffer Edits { vec4 edit_list[]; };
+
+layout(set = 0, binding = 29, std430) restrict buffer Soils { uint soils[]; };
+layout(set = 0, binding = 30, std430) restrict buffer Kinds { uint kinds[]; };
+layout(set = 0, binding = 31, std140) uniform Common {
+	vec4 repose;
+	vec4 firm_slope;
+	vec4 places[MACHINES];
+	vec4 motion[MACHINES];
+};
+
+layout(set = 0, binding = 32, std430) restrict readonly buffer Births { vec4 birth_list[]; };
 
 layout(push_constant, std430) uniform Params {
-	vec4 machine;
-	ivec2 cut_from;
-	ivec2 patch_from;
+	uint edits;
+	uint tool;
 	uint capacity;
 	uint awake_limit;
 	uint tick;
 	uint substep;
 	float delta;
 	float fraction;
-	uint busy;
 	uint settles;
+	uint births;
+	uint limit;
+	uint unused;
 };
 
 uint mixed(uint k) {
@@ -97,6 +122,25 @@ uint mixed(uint k) {
 
 float random(uint seed) {
 	return float(mixed(seed * 2654435769u + 12345u) >> 8) / 16777216.0;
+}
+
+void report(vec3 place, vec3 velocity, float dirt, uint kind, uint seed) {
+	if (random(seed) * SHIFT_DIRT >= dirt) {
+		return;
+	}
+	uint n = atomicAdd(state.shifts, 1u);
+	if (n < SHIFTS) {
+		state.shifted[n * 2u] = vec4(place, max(dirt, SHIFT_DIRT));
+		state.shifted[n * 2u + 1u] = vec4(velocity, float(kind));
+	}
+}
+
+uint loose_kind(int cell) {
+	return soils[cell] & 3u;
+}
+
+uint natural_kind(int cell) {
+	return soils[cell] >> 2;
 }
 
 int ground_index(ivec2 c) {

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dnp80itk1ku3l"
+path="res://.godot/imported/clod_step.glsl-791e3855538d3a3ed64a7f2719068aa0.res"
+
+[deps]
+
+source_file="res://shaders/clod_step.glsl"
+dest_files=["res://.godot/imported/clod_step.glsl-791e3855538d3a3ed64a7f2719068aa0.res"]
+
+[params]
+

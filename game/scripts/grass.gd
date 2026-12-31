@@ -18,9 +18,9 @@ func _ready() -> void:
 	_material.shader = preload("res://shaders/grass.gdshader")
 	_material.set_shader_parameter("fade_start", FADE_START)
 	_material.set_shader_parameter("fade_end", FADE_END)
-	var ground := _terrain.material_override as ShaderMaterial
-	if ground == null:
-		return
+
+
+func match_ground(ground: ShaderMaterial) -> void:
 	for parameter: StringName in [&"grain", &"grass_dark", &"grass_light"]:
 		var value: Variant = ground.get_shader_parameter(parameter)
 		if value == null:

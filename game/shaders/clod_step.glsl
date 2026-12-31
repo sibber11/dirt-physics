@@ -4,7 +4,7 @@
 layout(constant_id = 0) const int MODE = 0;
 layout(local_size_x = 64) in;
 
-#include "res://prototype/dig_data.glslinc"
+#include "res://shaders/dig_data.glslinc"
 
 const int BEGIN = 0;
 const int COUNT = 1;
@@ -34,8 +34,8 @@ const float STATIC_FRICTION = 0.7;
 const float SLIDING_FRICTION = 0.6;
 const float GROUND_FRICTION = 0.8;
 const float STEEL_FRICTION = 0.3;
-const float DIRT_PER_CUBED_RADIUS = 1.4575;
 const float MOVING_SPEED = 0.5;
+const float LANDING = 4.0;
 const float ROLLING = 0.5;
 const float REST_SPEED = 0.15;
 const float REST_TIME = 0.4;
@@ -82,17 +82,23 @@ void draw(uint id) {
 	vec3 x = stretch.x * vec3(1.0 - 2.0 * (q.y * q.y + q.z * q.z), 2.0 * (q.x * q.y + q.w * q.z), 2.0 * (q.x * q.z - q.w * q.y));
 	vec3 y = stretch.y * vec3(2.0 * (q.x * q.y - q.w * q.z), 1.0 - 2.0 * (q.x * q.x + q.z * q.z), 2.0 * (q.y * q.z + q.w * q.x));
 	vec3 z = stretch.z * vec3(2.0 * (q.x * q.z + q.w * q.y), 2.0 * (q.y * q.z - q.w * q.x), 1.0 - 2.0 * (q.x * q.x + q.y * q.y));
-	drawn[id * 3u] = vec4(x.x, y.x, z.x, p.x);
-	drawn[id * 3u + 1u] = vec4(x.y, y.y, z.y, p.y);
-	drawn[id * 3u + 2u] = vec4(x.z, y.z, z.z, p.z);
+	drawn[id * 4u] = vec4(x.x, y.x, z.x, p.x);
+	drawn[id * 4u + 1u] = vec4(x.y, y.y, z.y, p.y);
+	drawn[id * 4u + 2u] = vec4(x.z, y.z, z.z, p.z);
+	drawn[id * 4u + 3u] = vec4(float(kinds[id]), 0.0, 0.0, 0.0);
 }
 
 void begin() {
-	state.load = 0u;
 	state.moving = 0u;
 	state.lost = 0u;
-	state.cut_firm = 0u;
-	state.cut_loose = 0u;
+	state.shifts = 0u;
+	for (int m = 0; m < MACHINES; m++) {
+		state.cut_firm[m] = 0u;
+		state.cut_loose[m] = 0u;
+	}
+	for (int n = 0; n < MACHINES * KINDS; n++) {
+		state.load[n] = 0u;
+	}
 	state.crowded = uint(state.awake > awake_limit);
 	state.awake = 0u;
 	state.tiles_on = 0u;
@@ -146,17 +152,44 @@ void sort(uint i) {
 }
 
 bool near_steel(vec4 p) {
-	if (busy == 0u || distance(p.xyz, machine.xyz) > machine.w + p.w) {
-		return false;
-	}
-	for (int b = 0; b < BOXES; b++) {
-		vec3 size = boxes[b].half_size.xyz;
-		vec3 q = (boxes[b].into * vec4(p.xyz, 1.0)).xyz;
-		if (size.x > 0.0 && distance(q, clamp(q, -size, size)) < p.w + WAKING_GAP) {
-			return true;
+	for (int m = 0; m < MACHINES; m++) {
+		if (motion[m].w == 0.0 || distance(p.xyz, places[m].xyz) > places[m].w + p.w) {
+			continue;
+		}
+		for (int b = m * BOXES_PER_MACHINE; b < m * BOXES_PER_MACHINE + BOXES; b++) {
+			vec3 size = boxes[b].half_size.xyz;
+			vec3 q = (boxes[b].into * vec4(p.xyz, 1.0)).xyz;
+			if (size.x > 0.0 && distance(q, clamp(q, -size, size)) < p.w + WAKING_GAP) {
+				return true;
+			}
 		}
 	}
 	return false;
+}
+
+bool is_in_pile(int m, vec3 p) {
+	if (distance(p, places[m].xyz) > places[m].w) {
+		return false;
+	}
+	Box pile = boxes[m * BOXES_PER_MACHINE + PILE_BOX];
+	return pile.half_size.x > 0.0 && all(lessThan(abs((pile.into * vec4(p, 1.0)).xyz), pile.half_size.xyz));
+}
+
+int carrier_of(vec3 p) {
+	for (int m = 0; m < MACHINES; m++) {
+		if (boxes[m * BOXES_PER_MACHINE + PILE_BOX].half_size.w > 0.0 && is_in_pile(m, p)) {
+			return m;
+		}
+	}
+	return -1;
+}
+
+void weigh(vec4 p, uint id) {
+	for (int m = 0; m < MACHINES; m++) {
+		if (is_in_pile(m, p.xyz)) {
+			atomicAdd(state.load[m * KINDS + int(kinds[id])], uint(p.w * p.w * p.w * DIRT_PER_CUBE * DIRT_UNITS + 0.5));
+		}
+	}
 }
 
 bool lost_its_ground(vec4 p) {
@@ -176,7 +209,14 @@ void wake_around(uint i) {
 	}
 }
 
-void deposit(vec2 at, float dirt) {
+void drop_soil(int cell, float dirt, uint kind, uint seed) {
+	float share = dirt / (dirt + ground[cell].y * LOOSE_FILL * GROUND_AREA);
+	if (kind != loose_kind(cell) && random(seed) < share) {
+		soils[cell] = (soils[cell] & ~3u) | kind;
+	}
+}
+
+void deposit(vec2 at, float dirt, uint id) {
 	vec2 g = clamp(at / GROUND_CELL + float(GRID / 2), vec2(1.0), vec2(float(GRID) - 2.001));
 	ivec2 c = ivec2(g);
 	vec2 f = g - vec2(c);
@@ -184,10 +224,14 @@ void deposit(vec2 at, float dirt) {
 	int b = int(float(whole) * f.x * (1.0 - f.y));
 	int d = int(float(whole) * (1.0 - f.x) * f.y);
 	int e = int(float(whole) * f.x * f.y);
-	atomicAdd(change[ground_index(c)], whole - b - d - e);
-	atomicAdd(change[ground_index(c + ivec2(1, 0))], b);
-	atomicAdd(change[ground_index(c + ivec2(0, 1))], d);
-	atomicAdd(change[ground_index(c + ivec2(1, 1))], e);
+	int parts[4] = int[4](whole - b - d - e, b, d, e);
+	for (int n = 0; n < 4; n++) {
+		int cell = ground_index(c + ivec2(n & 1, n >> 1));
+		if (parts[n] > 0) {
+			atomicAdd(change[cell], parts[n]);
+			drop_soil(cell, float(parts[n]) / CHANGE_UNITS, kinds[id], tick * 4001u + id * 4u + uint(n));
+		}
+	}
 	mark(c);
 	mark(c + 1);
 }
@@ -198,7 +242,7 @@ void melt(uint i, uint id, vec4 p) {
 	if (left < GONE) {
 		left = 0.0;
 	}
-	deposit(p.xz, (cube - left * left * left) * DIRT_PER_CUBE);
+	deposit(p.xz, (cube - left * left * left) * DIRT_PER_CUBE, id);
 	p.y -= p.w - left;
 	p.w = left;
 	pos_in[i] = p;
@@ -215,11 +259,13 @@ void list_clod(uint i) {
 	vec4 p = pos_in[i];
 	uint id = uint(old_in[i].w + 0.5);
 	float slow = velocity_in[i].w;
-	if (state.crowded == 1u && slow > 0.0) {
+	int carrier = slow >= REST_TIME || state.crowded == 1u ? carrier_of(p.xyz) : -1;
+	weigh(p, id);
+	if (state.crowded == 1u && slow > 0.0 && carrier < 0) {
 		slow = max(slow, REST_TIME);
 	}
 	if (slow >= REST_TIME) {
-		if (near_steel(p) || lost_its_ground(p)) {
+		if (near_steel(p) || lost_its_ground(p) || (carrier >= 0 && motion[carrier].w > 0.0)) {
 			slow = 0.0;
 		} else {
 			slow += delta * float(SUBSTEPS);
@@ -227,10 +273,10 @@ void list_clod(uint i) {
 		}
 		velocity_in[i].w = slow;
 	}
-	if (slow >= REST_TIME && settles == 1u) {
+	if (slow >= REST_TIME && settles == 1u && carrier < 0) {
 		float height = surface_under(p.xz).w;
 		float wait = mix(SETTLE_TIME.x, SETTLE_TIME.y, random(id));
-		if (float(state.spare) < float(capacity) * SHORT_OF_SPARES) {
+		if (float(state.live) > float(limit) * (1.0 - SHORT_OF_SPARES)) {
 			wait = max(REST_TIME, wait * HURRY);
 		}
 		if (p.y < height || (slow > wait && p.y - p.w < height + TOUCHES_GROUND)) {
@@ -266,12 +312,10 @@ vec3 without_bounce(vec3 moved, vec3 normal) {
 	return normal * max(0.0, dot(moved, normal));
 }
 
-vec3 pushed_by_boxes(vec3 p, inout vec3 old, float radius) {
-	if (distance(p, machine.xyz) > machine.w + radius) {
-		return p;
-	}
-	for (int b = 0; b < BOXES; b++) {
-		Box box = boxes[substep * BOXES + b];
+vec3 pushed_by_machine(int m, vec3 p, inout vec3 old, float radius) {
+	int first = m * BOXES_PER_MACHINE + int(substep) * BOXES;
+	for (int b = first; b < first + BOXES; b++) {
+		Box box = boxes[b];
 		if (box.half_size.x == 0.0) {
 			continue;
 		}
@@ -309,6 +353,15 @@ vec3 pushed_by_boxes(vec3 p, inout vec3 old, float radius) {
 		vec3 slip = p - old - carried;
 		slip -= normal * dot(slip, normal);
 		p -= rubbed(slip, depth, STEEL_FRICTION, STEEL_FRICTION);
+	}
+	return p;
+}
+
+vec3 pushed_by_boxes(vec3 p, inout vec3 old, float radius) {
+	for (int m = 0; m < MACHINES; m++) {
+		if (distance(p, places[m].xyz) < places[m].w + radius) {
+			p = pushed_by_machine(m, p, old, radius);
+		}
 	}
 	return p;
 }
@@ -390,7 +443,8 @@ void finish(uint i) {
 		moved = vec3(0.0);
 	}
 	vec3 v = moved / delta;
-	v.y = min(v.y, TOP_RISE);
+	int carrier = v.y > TOP_RISE ? carrier_of(pos_in[i].xyz) : -1;
+	v.y = min(v.y, TOP_RISE + (carrier < 0 ? 0.0 : max(0.0, motion[carrier].y)));
 	velocity_in[i].xyz = v * min(1.0, TOP_SPEED / max(length(v), 1e-5));
 }
 
@@ -402,6 +456,7 @@ void record(uint i) {
 	vec4 p = pos_in[i];
 	uint id = uint(old_in[i].w + 0.5);
 	vec3 moved = p.xyz - now[id].xyz;
+	vec3 before = now[id].xyz - last[id].xyz;
 	last[id] = now[id];
 	now[id] = p;
 	float across = length(moved.xz);
@@ -413,15 +468,14 @@ void record(uint i) {
 	float tick_time = delta * float(SUBSTEPS);
 	float speed = length(moved) / tick_time;
 	velocity_in[i].w = speed < REST_SPEED ? velocity_in[i].w + tick_time : 0.0;
+	if (length(before) / tick_time - speed > LANDING) {
+		report(p.xyz, moved / tick_time, p.w * p.w * p.w * DIRT_PER_CUBE, kinds[id], id * 31u + tick * 7919u);
+	}
 	if (speed > MOVING_SPEED) {
 		atomicAdd(state.moving, 1u);
 	}
 	if (!(p.y > -40.0 && p.y < 200.0)) {
 		atomicAdd(state.lost, 1u);
-	}
-	vec3 q = (boxes[PILE_BOX].into * vec4(p.xyz, 1.0)).xyz;
-	if (all(lessThan(abs(q), boxes[PILE_BOX].half_size.xyz))) {
-		atomicAdd(state.load, uint(p.w * p.w * p.w * DIRT_PER_CUBED_RADIUS * DIRT_UNITS + 0.5));
 	}
 }
 

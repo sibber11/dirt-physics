@@ -2,8 +2,6 @@ extends Node3D
 ## Wires the sandbox together: scene, controls, blasts and the on-screen numbers.
 
 const CRATER_RADIUS := 7.0
-const CLODS_PER_BLAST := 100
-const CRUMBS_SHARE := 2.22
 const BLAST_SPEED := 15.0
 const START_HEIGHT := 14.0
 const CHASE_DISTANCE := 19.0
@@ -13,13 +11,13 @@ const WALK_DISTANCE := 11.0
 const WALK_HEIGHT := 4.6
 
 var terrain := DirtTerrain.new()
-var clods := ClodPool.new()
 var breaker := EarthBreaker.new()
 var dust := Dust.new()
 var sound := Sound.new()
 var engine_sound := EngineSound.new()
 var world_sound := WorldSound.new()
-var landslides := Landslides.new()
+var gpu_dirt: GpuDirt
+var clod_limits := Vector2i(ProjectSettings.get_setting_with_override("dirt/clod_limit"), ProjectSettings.get_setting_with_override("dirt/awake_limit"))
 var camera := Camera3D.new()
 var dozer := Dozer.new()
 var truck := DumpTruck.new()
@@ -78,38 +76,38 @@ func _build_world() -> void:
 	var ground := ShaderMaterial.new()
 	ground.shader = preload("res://shaders/dirt.gdshader")
 	ground.set_shader_parameter("grain", grain)
-	var heights := (terrain.generator as HillsGenerator).height_image(DirtTerrain.HALF)
-	ground.set_shader_parameter("original_height", ImageTexture.create_from_image(heights))
-	ground.set_shader_parameter("loose_ground", terrain.loose.texture)
-	ground.set_shader_parameter("ground_kind", terrain.loose.texture)
+	ground.set_shader_parameter("original_height", ImageTexture.create_from_image(terrain.natural_image()))
+	ground.set_shader_parameter("surface", terrain.surface)
+	ground.set_shader_parameter("soil_map", terrain.loose.texture)
 	ground.set_shader_parameter("half_size", float(DirtTerrain.HALF))
-	var lump: ShaderMaterial = ground.duplicate()
-	lump.set_shader_parameter("is_clod", true)
 
-	terrain.material_override = ground
+	terrain.add_looks(ground)
 	add_child(terrain)
-	add_child(clods)
-	clods.setup(terrain, lump, LimitPanel.starting_limit())
+	if terrain.has_gpu:
+		gpu_dirt = GpuDirt.new()
+		gpu_dirt.setup(terrain, clod_limits.x, clod_limits.y)
+		add_child(gpu_dirt)
 	add_child(dust)
-	dust.setup(clods, grain)
+	dust.setup(grain)
 	add_child(sound)
-	sound.setup(clods)
+	sound.setup()
+	if gpu_dirt != null:
+		gpu_dirt.shifted.connect(dust.shed)
+		gpu_dirt.shifted.connect(sound.shift_dirt)
 	add_child(engine_sound)
 	engine_sound.setup(sound)
-	landslides.setup(terrain)
-	landslides.slid.connect(dust.shed)
-	landslides.slid.connect(sound.shift_dirt)
-	add_child(landslides)
-	dozer.setup(terrain, clods, _parked(WorldMap.DOZER_START))
-	truck.setup(terrain, clods, _parked(WorldMap.TRUCK_START))
-	loader.setup(terrain, clods, _parked(WorldMap.LOADER_START))
-	roller.setup(terrain, clods, _parked(WorldMap.ROLLER_START))
-	jeep.setup(terrain, clods, _parked(WorldMap.JEEP_START))
-	for each in vehicles:
-		add_child(each)
+	dozer.setup(terrain, _parked(WorldMap.DOZER_START))
+	truck.setup(terrain, _parked(WorldMap.TRUCK_START))
+	loader.setup(terrain, _parked(WorldMap.LOADER_START))
+	roller.setup(terrain, _parked(WorldMap.ROLLER_START))
+	jeep.setup(terrain, _parked(WorldMap.JEEP_START))
+	for i in vehicles.size():
+		if gpu_dirt != null:
+			vehicles[i].machine = gpu_dirt.machines[i]
+		add_child(vehicles[i])
 	player.setup(terrain, _parked(WorldMap.PLAYER_START))
 	add_child(player)
-	breaker.setup(terrain, clods)
+	breaker.setup(terrain)
 	add_child(breaker)
 	for each in vehicles:
 		breaker.watch(each)
@@ -121,6 +119,7 @@ func _build_world() -> void:
 	trees.rammed.connect(world_sound.bump)
 	trees.setup(terrain, vehicles)
 	add_child(trees)
+	grass.match_ground(ground)
 	grass.setup(terrain)
 	add_child(grass)
 	shrubs.settle_among(trees, vehicles)
@@ -147,7 +146,8 @@ func _build_world() -> void:
 	cross.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	layer.add_child(cross)
 	layer.add_child(limit_panel)
-	limit_panel.setup(clods)
+	if gpu_dirt != null:
+		limit_panel.setup(gpu_dirt)
 
 
 static func _parked(at: Vector2) -> Vector3:
@@ -155,37 +155,11 @@ static func _parked(at: Vector2) -> Vector3:
 
 
 func blast(pos: Vector3) -> void:
-	var center := pos + Vector3.DOWN * CRATER_RADIUS * 0.25
-	center.y = maxf(center.y, DirtTerrain.BEDROCK + CRATER_RADIUS)
-	if not terrain.contains(center, CRATER_RADIUS + 5.0):
+	if not terrain.contains(pos, CRATER_RADIUS + 5.0):
 		return
-	clods.shove(pos, CRATER_RADIUS * 2.0, BLAST_SPEED * 0.6)
-	# Pick solid spots before carving. Simultaneous blasts share what is left in the pool.
-	var batch := clods.take(mini(CLODS_PER_BLAST, ceili(clods.available(ClodPool.BIG) * 0.45)), ClodPool.BIG)
-	var spots: Array[Vector3] = []
-	var pieces: Array[ClodPool.Clod] = []
-	var packing := ClodPacking.new()
-	for clod in batch:
-		var spot := _find_spot(center, clod, packing)
-		if spot == Vector3.INF:
-			clods.give_back(clod)
-		else:
-			clod.kind = terrain.loose.kind_below(spot)
-			spots.append(spot)
-			pieces.append(clod)
 	dust.blast(pos, CRATER_RADIUS, BLAST_SPEED, terrain.loose)
 	sound.blast(pos)
-	terrain.carve(center, CRATER_RADIUS)
-	var origin := center + Vector3.DOWN * CRATER_RADIUS * 0.5
-	for i in spots.size():
-		var offset := spots[i] - origin
-		var falloff := 1.0 / (1.0 + pow(offset.length() / CRATER_RADIUS, 2.0))
-		var dir := (offset.normalized() + Vector3.UP * 0.9).normalized()
-		# Nothing is driven down into the ground.
-		dir = Vector3(dir.x, maxf(dir.y, 0.25), dir.z).normalized()
-		# Light pieces are thrown far, heavy slabs heave up and drop close by.
-		var throw := clampf(pow(0.35 / pieces[i].radius, 0.4), 0.6, 1.4)
-		clods.launch_soon(pieces[i], spots[i], dir * BLAST_SPEED * falloff * throw * randf_range(0.7, 1.3), ClodPool.dirt_in(pieces[i].radius) * CRUMBS_SHARE)
+	terrain.blast(pos, CRATER_RADIUS)
 	for each in vehicles:
 		each.hit_by_blast(pos, CRATER_RADIUS)
 	player.hit_by_blast(pos, CRATER_RADIUS)
@@ -194,23 +168,6 @@ func blast(pos: Vector3) -> void:
 	for stick: Dynamite in _sticks.get_children():
 		if stick.global_position.distance_to(pos) < CRATER_RADIUS * 1.6:
 			stick.detonate(randf_range(0.06, 0.2))
-
-
-func _random_in_ball() -> Vector3:
-	var v := Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)).normalized()
-	return v * pow(randf(), 1.0 / 3.0)
-
-
-## A buried point with room for the clod, or Vector3.INF.
-func _find_spot(center: Vector3, clod: ClodPool.Clod, packing: ClodPacking) -> Vector3:
-	for attempt in 8:
-		var spot := center + _random_in_ball() * CRATER_RADIUS * 0.95
-		if not terrain.is_solid(spot):
-			continue
-		if packing.has_room(spot, clod.radius):
-			packing.add(spot, clod.radius)
-			return spot
-	return Vector3.INF
 
 
 func _flash(pos: Vector3) -> void:
@@ -370,10 +327,10 @@ func _process(delta: float) -> void:
 		_worst_shown = _worst_ms
 		_worst_ms = 0.0
 		_worst_timer = 0.0
-	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d / %d   merge queue %d   merged %d   broken %d\n\nClick to capture mouse   LMB place dynamite   B detonate   RMB instant blast\nT ten blasts   R reset   Esc free mouse\n%s" % [
+	_label.text = "%d FPS   worst frame %.1f ms   physics %.1f ms\nclods %d   moving %d\n\nClick to capture mouse   LMB place dynamite   B detonate   RMB instant blast\nT ten blasts   R reset   Esc free mouse\n%s" % [
 		Engine.get_frames_per_second(), _worst_shown,
 		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
-		clods.live.size(), clods.capacity, clods.queue_size(), clods.merged, clods.split,
+		gpu_dirt.live if gpu_dirt != null else 0, gpu_dirt.moving if gpu_dirt != null else 0,
 		_controls_text()]
 
 

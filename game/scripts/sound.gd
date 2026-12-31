@@ -4,7 +4,6 @@ extends Node3D
 const VOICES := 16
 const BLAST_REACH := 60.0
 const DIRT_REACH := 14.0
-const HARDEST_HIT := 1500.0
 const FULL_FLOW := 14.0
 const POUR_VOLUME := 0.8
 const SWELL := 14.0
@@ -18,8 +17,6 @@ class Pour:
 	var level := 0.0
 
 var blasts_played := 0
-var thuds_played := 0
-var crumbles_played := 0
 var skipped := 0
 var _streams := {}
 var _making := -1
@@ -28,7 +25,7 @@ var _pours: Array[Pour] = []
 var _random := RandomNumberGenerator.new()
 
 
-func setup(clods: ClodPool) -> void:
+func setup() -> void:
 	_making = WorkerThreadPool.add_task(SoundMaker.make)
 	for i in VOICES:
 		_voices.append(make_player(DIRT_REACH))
@@ -36,9 +33,6 @@ func setup(clods: ClodPool) -> void:
 		var pour := Pour.new()
 		pour.player = make_player(DIRT_REACH)
 		_pours.append(pour)
-	clods.struck.connect(_thud)
-	clods.shattered.connect(_crumble)
-	clods.dusted.connect(shift_dirt)
 
 
 func _exit_tree() -> void:
@@ -74,24 +68,6 @@ func make_player(reach: float) -> AudioStreamPlayer3D:
 	player.unit_size = reach
 	add_child(player)
 	return player
-
-
-func _thud(pos: Vector3, _normal: Vector3, energy: float, _velocity: Vector3) -> void:
-	if not is_ready():
-		return
-	if Water.depth_at(pos) > 0.0:
-		splash(pos, 0.5)
-		return
-	var hit := sqrt(minf(energy / HARDEST_HIT, 1.0))
-	thuds_played += int(play(_streams.thud, pos, lerpf(0.25, 0.9, hit), lerpf(1.35, 0.75, hit) * _random.randf_range(0.93, 1.07), DIRT_REACH))
-
-
-func _crumble(pos: Vector3, _velocity: Vector3, kind: int) -> void:
-	if not is_ready():
-		return
-	var streams: Array[AudioStreamWAV] = _streams.crumbles
-	var pitch := 0.7 if kind == Soil.Kind.WET else 1.0
-	crumbles_played += int(play(streams[_random.randi() % streams.size()], pos, 0.5, pitch * _random.randf_range(0.85, 1.15), DIRT_REACH))
 
 
 func splash(pos: Vector3, volume: float) -> bool:

@@ -11,7 +11,6 @@ const DRAG: Array[float] = [0.0, 1.5, 1.2, 0.1]
 const CRUMBLE: Array[float] = [0.2, 0.05, 0.1, 0.35]
 const REPOSE: Array[float] = [1.1, 1.3, 0.85, 1.0]
 const FIRM_SLOPE: Array[float] = [1.7, 1.5, 0.95, 1.2]
-const CHUNK_LIMIT: Array[float] = [0.56, 0.56, 0.35, 0.315]
 const DUST: Array[float] = [1.0, 0.15, 0.8, 0.5]
 
 
@@ -19,13 +18,7 @@ class Mix:
 	var _parts := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 
 
-	func add(kind: int, amount: float, held := INF) -> void:
-		var total := 0.0
-		for part in _parts:
-			total += part
-		if total > held:
-			for i in _parts.size():
-				_parts[i] *= held / total
+	func add(kind: int, amount: float) -> void:
 		_parts[kind] += amount
 
 

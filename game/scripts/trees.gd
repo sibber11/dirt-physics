@@ -10,6 +10,7 @@ signal rammed(vehicle: RigidBody3D, pos: Vector3, speed: float)
 
 ## Solid trunks. Apart from the ground's layer, so rays at the ground pass through trees.
 const LAYER := 16
+const LOG_LAYER := 2
 const COUNT := 80
 const SEED := 12
 const SCALE := Vector2(0.78, 1.24)
@@ -133,9 +134,9 @@ func _physics_process(delta: float) -> void:
 		if not entry.landed and (body.basis.y.y < LYING or entry.age > FALL_TIME):
 			entry.landed = true
 			body.physics_material_override = _rough
-			# Like clods: the dozer pushes logs but does not feel them.
-			body.collision_layer = ClodPool.LAYER
-			body.collision_mask = DirtTerrain.LAYER | ClodPool.LAYER
+			# The dozer pushes logs but does not feel them.
+			body.collision_layer = LOG_LAYER
+			body.collision_mask = DirtTerrain.LAYER | LOG_LAYER | Vehicle.LAYER
 		if body.position.y < DirtTerrain.BOTTOM:
 			_logs.remove_at(i)
 			body.queue_free()
@@ -179,7 +180,6 @@ func _on_ground_changed(center: Vector3, radius: float) -> void:
 		var base := _standing[i].base
 		if absf(base.x - center.x) > reach or absf(base.z - center.z) > reach:
 			continue
-		# Voxels, because the collider is rebuilt a few frames later.
 		if _terrain.distance_at(base + Vector3.DOWN * ROOTS) > 0.0:
 			_topple(i, _away(_standing[i], center), Vector3.ZERO, 0.8)
 

@@ -9,10 +9,9 @@ const GRIT_PER_DIRT := 40.0
 const BLAST_PUFFS := 70
 const BLAST_GRIT := 300
 const BLAST_CRUMBS := 300
-const SLAB_CRUMBS := 8
 const GRIT_SIZE := Vector2(0.04, 0.13)
 const GRIT_LIFE := Vector2(0.8, 2.0)
-const CRUMB_SIZE := Vector2(ClodPool.MIN_RADIUS, ClodPool.LUMP_RADIUS)
+const CRUMB_SIZE := GpuDirt.RADII
 const CRUMB_LIFE := Vector2(3.0, LONGEST_LIFE)
 const EMIT := GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_CUSTOM
 
@@ -26,16 +25,14 @@ var _grit_due := 0.0
 var _random := RandomNumberGenerator.new()
 
 
-func setup(clods: ClodPool, grain: Texture2D) -> void:
+func setup(grain: Texture2D) -> void:
 	var haze := ShaderMaterial.new()
 	haze.shader = preload("res://shaders/dust_puff.gdshader")
 	haze.set_shader_parameter("grain", grain)
 	var crumbs := ShaderMaterial.new()
 	crumbs.shader = preload("res://shaders/dust_grit.gdshader")
 	_puffs = _make_emitter(MAX_PUFFS, QuadMesh.new(), haze, -0.4, 2.2)
-	_grit = _make_emitter(MAX_GRIT, clods.chunk_mesh(), crumbs, ProjectSettings.get_setting("physics/3d/default_gravity"), 0.5)
-	clods.dusted.connect(shed)
-	clods.shattered.connect(shatter)
+	_grit = _make_emitter(MAX_GRIT, ClodShapes.chunk(), crumbs, ProjectSettings.get_setting("physics/3d/default_gravity"), 0.5)
 
 
 func shed(pos: Vector3, velocity: Vector3, dirt: float, kind: int) -> void:
@@ -49,12 +46,6 @@ func shed(pos: Vector3, velocity: Vector3, dirt: float, kind: int) -> void:
 	while _grit_due >= 1.0:
 		_grit_due -= 1.0
 		_throw_grit(pos + _scatter(0.4), velocity * 0.7 + _scatter(1.8) + Vector3.UP * 2.5, kind)
-
-
-func shatter(pos: Vector3, velocity: Vector3, kind: int) -> void:
-	for i in SLAB_CRUMBS:
-		var out := _outward()
-		_throw_crumb(pos + out * 0.5, velocity + out * _random.randf_range(2.0, 6.0), kind)
 
 
 func blast(pos: Vector3, radius: float, speed: float, ground: LooseGround) -> void:

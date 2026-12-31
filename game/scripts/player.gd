@@ -32,7 +32,7 @@ const KNOCKDOWN := 0.12
 const REACH := 4.0
 const REACH_UP := 6.0
 const EDGE := DirtTerrain.HALF - 6.0
-## Speed given to loose clods in the way.
+## Speed given to logs in the way.
 const KICK := 3.0
 const SOLID := DirtTerrain.LAYER | Trees.LAYER | Vehicle.LAYER
 
@@ -60,11 +60,10 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 func _init() -> void:
 	collision_layer = LAYER
-	# Crumbs are too small to stop anyone.
-	collision_mask = SOLID | ClodPool.LAYER
+	collision_mask = SOLID | Trees.LOG_LAYER
 	floor_max_angle = deg_to_rad(55.0)
 	floor_snap_length = 0.5
-	# Flying clods must not carry the player along.
+	# Rolling logs must not carry the player along.
 	platform_floor_layers = Vehicle.LAYER
 	_shape.radius = RADIUS
 	_shape.height = HEIGHT
@@ -184,7 +183,7 @@ func _physics_process(delta: float) -> void:
 		return
 	wading = Water.depth_at(global_position)
 	# Flying dirt would jam a thrown body in its own crater.
-	collision_mask = SOLID if is_down() else SOLID | ClodPool.LAYER
+	collision_mask = SOLID if is_down() else SOLID | Trees.LOG_LAYER
 	_steer(delta)
 	var falling := -velocity.y
 	var was_airborne := _since_floor > LATE_JUMP
@@ -195,7 +194,7 @@ func _physics_process(delta: float) -> void:
 	if is_down() and is_on_floor():
 		_down = maxf(0.0, _down - delta)
 	_climbing = CLIMB_HOLD if _pushes_dirt_wall() else maxf(0.0, _climbing - delta)
-	_kick_clods()
+	_kick_logs()
 	_stay_in_arena()
 	_climb_out_of_dirt()
 	_animate(delta)
@@ -220,13 +219,13 @@ func _pushes_dirt_wall() -> bool:
 	for i in get_slide_collision_count():
 		var hit := get_slide_collision(i)
 		var normal := hit.get_normal()
-		if hit.get_collider() == _terrain and normal.dot(walk) < -0.3 \
+		if _terrain.is_ground(hit.get_collider()) and normal.dot(walk) < -0.3 \
 				and (stopped or normal.angle_to(Vector3.UP) > floor_max_angle):
 			return true
 	return false
 
 
-func _kick_clods() -> void:
+func _kick_logs() -> void:
 	for i in get_slide_collision_count():
 		var hit := get_slide_collision(i)
 		var body := hit.get_collider() as RigidBody3D
@@ -235,7 +234,7 @@ func _kick_clods() -> void:
 		var away := -hit.get_normal()
 		away.y = 0.0
 		var missing := KICK - body.linear_velocity.dot(away)
-		# Heavy slabs and logs give way slowly.
+		# Heavy logs give way slowly.
 		if missing > 0.0:
 			body.linear_velocity += away * missing / maxf(1.0, body.mass)
 
