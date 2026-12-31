@@ -1,0 +1,141 @@
+const uint TABLE = 1u << 18;
+
+struct DigState {
+	uint live;
+	uint awake;
+	int spare;
+	uint tiles_on;
+	uint load;
+	uint moving;
+	uint lost;
+	uint cut_firm;
+	uint cut_loose;
+	uint crowded;
+};
+
+const uint BLOCK = 512u;
+const int BOXES = 8;
+const int SUBSTEPS = 4;
+const int PILE_BOX = SUBSTEPS * BOXES;
+const int CUT_BOX = PILE_BOX + 1;
+const float CELL = 0.64;
+const float SMALLEST = 0.13;
+const float BIGGEST = 0.28;
+
+const int GRID = 384;
+const float GROUND_CELL = 0.5;
+const float GROUND_AREA = GROUND_CELL * GROUND_CELL;
+const int TILE = 16;
+const int TILES = GRID / TILE;
+const uint TILE_COUNT = uint(TILES * TILES);
+const uint TILE_CELLS = uint(TILE * TILE);
+const uint TILE_ACTIVE = 60u;
+const int PATCH = 65;
+const float LOOSE_FILL = 0.8;
+const float DIRT_PER_CUBE = 5.585;
+const float CHANGE_UNITS = 1048576.0;
+const float DIRT_UNITS = 4096.0;
+
+struct Box {
+	mat4 into;
+	mat4 out_of;
+	mat4 out_of_before;
+	vec4 half_size;
+};
+
+layout(set = 0, binding = 0, std430) restrict buffer PosIn { vec4 pos_in[]; };
+layout(set = 0, binding = 1, std430) restrict buffer PosOut { vec4 pos_out[]; };
+layout(set = 0, binding = 2, std430) restrict buffer OldIn { vec4 old_in[]; };
+layout(set = 0, binding = 3, std430) restrict buffer OldOut { vec4 old_out[]; };
+layout(set = 0, binding = 4, std430) restrict buffer VelocityIn { vec4 velocity_in[]; };
+layout(set = 0, binding = 5, std430) restrict buffer VelocityOut { vec4 velocity_out[]; };
+layout(set = 0, binding = 6, std430) restrict buffer KeyIn { uint key_in[]; };
+layout(set = 0, binding = 7, std430) restrict buffer KeyOut { uint key_out[]; };
+layout(set = 0, binding = 8, std430) restrict buffer Counts { uint counts[]; };
+layout(set = 0, binding = 9, std430) restrict buffer Sums { uint sums[]; };
+layout(set = 0, binding = 10, std430) restrict buffer Starts { uint starts[]; };
+layout(set = 0, binding = 11, std430) restrict readonly buffer Boxes { Box boxes[]; };
+layout(set = 0, binding = 12, std430) restrict buffer State { DigState state; };
+layout(set = 0, binding = 13, std430) restrict buffer Spin { vec4 spin[]; };
+layout(set = 0, binding = 14, std430) restrict buffer Last { vec4 last[]; };
+layout(set = 0, binding = 15, std430) restrict buffer Now { vec4 now[]; };
+layout(set = 0, binding = 16, std430) restrict buffer Drawn { vec4 drawn[]; };
+layout(set = 0, binding = 17, std430) restrict buffer SpareIds { uint spare_ids[]; };
+layout(set = 0, binding = 18, std430) restrict buffer AwakeIds { uint awake_ids[]; };
+layout(set = 0, binding = 19, std430) restrict buffer Eased { vec4 eased_and_touching[]; };
+layout(set = 0, binding = 20, std430) restrict buffer Ground { vec2 ground[]; };
+layout(set = 0, binding = 21, std430) restrict buffer Natural { float natural[]; };
+layout(set = 0, binding = 22, std430) restrict buffer Change { int change[]; };
+layout(set = 0, binding = 23, std430) restrict buffer Flow { vec2 flow[]; };
+layout(set = 0, binding = 24, std430) restrict buffer Pending { float pending[]; };
+layout(set = 0, binding = 25, std430) restrict buffer Tiles { uint tile_changed[576]; uint tile_cut[576]; uint tile_ids[576]; };
+layout(set = 0, binding = 26, std430) restrict buffer Patch { vec4 patch_from_world; float patch_heights[]; };
+layout(set = 0, binding = 27, rgba32f) uniform restrict writeonly image2D surface;
+
+layout(push_constant, std430) uniform Params {
+	vec4 machine;
+	ivec2 cut_from;
+	ivec2 patch_from;
+	uint capacity;
+	uint awake_limit;
+	uint tick;
+	uint substep;
+	float delta;
+	float fraction;
+	uint busy;
+	uint settles;
+};
+
+uint mixed(uint k) {
+	k ^= k >> 16;
+	k *= 0x7feb352du;
+	k ^= k >> 15;
+	k *= 0x846ca68bu;
+	k ^= k >> 16;
+	return k;
+}
+
+float random(uint seed) {
+	return float(mixed(seed * 2654435769u + 12345u) >> 8) / 16777216.0;
+}
+
+int ground_index(ivec2 c) {
+	return c.y * GRID + c.x;
+}
+
+int tile_of(ivec2 c) {
+	return (c.y / TILE) * TILES + c.x / TILE;
+}
+
+ivec2 ground_cell(vec2 at) {
+	return clamp(ivec2(floor(at / GROUND_CELL + 0.5)) + GRID / 2, ivec2(0), ivec2(GRID - 1));
+}
+
+vec2 ground_place(ivec2 c) {
+	return vec2(c - GRID / 2) * GROUND_CELL;
+}
+
+float top_of(ivec2 c) {
+	vec2 g = ground[ground_index(c)];
+	return g.x + g.y;
+}
+
+vec4 surface_under(vec2 at) {
+	vec2 g = clamp(at / GROUND_CELL + float(GRID / 2), vec2(0.0), vec2(float(GRID) - 1.001));
+	ivec2 c = ivec2(g);
+	vec2 f = g - vec2(c);
+	float a = top_of(c);
+	float b = top_of(c + ivec2(1, 0));
+	float d = top_of(c + ivec2(0, 1));
+	float e = top_of(c + ivec2(1, 1));
+	float height = mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+	vec2 rise = vec2(mix(b - a, e - d, f.y), mix(d - a, e - b, f.x)) / GROUND_CELL;
+	return vec4(normalize(vec3(-rise.x, 1.0, -rise.y)), height);
+}
+
+void mark(ivec2 c) {
+	for (int s = 0; s < 4; s++) {
+		ivec2 near = clamp(c + ivec2((s & 1) * 2 - 1, (s >> 1) * 2 - 1), ivec2(0), ivec2(GRID - 1));
+		tile_changed[tile_of(near)] = tick;
+	}
+}

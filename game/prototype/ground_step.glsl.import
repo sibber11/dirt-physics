@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://btst4o24hcttu"
+path="res://.godot/imported/ground_step.glsl-0c49db7c5a7cbb2c79bd8c5c34210459.res"
+
+[deps]
+
+source_file="res://prototype/ground_step.glsl"
+dest_files=["res://.godot/imported/ground_step.glsl-0c49db7c5a7cbb2c79bd8c5c34210459.res"]
+
+[params]
+
