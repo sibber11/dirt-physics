@@ -4,7 +4,7 @@ extends Node3D
 const CRATER_RADIUS := 7.0
 const CLODS_PER_BLAST := 100
 const CRUMBS_SHARE := 2.22
-const BLAST_SPEED := 27.0
+const BLAST_SPEED := 15.0
 const START_HEIGHT := 14.0
 const CHASE_DISTANCE := 19.0
 const CHASE_HEIGHT := 5.0

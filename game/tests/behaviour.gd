@@ -119,11 +119,32 @@ func _test_single() -> void:
 		await physics_frame
 		for c in main.clods.live:
 			peak = maxf(peak, c.body.global_position.y - before.y)
-	check(peak > 5.0, "clods flew %.1f units up" % peak)
+	check(peak > 0.5 and peak < 8.0, "clods flew %.1f units up" % peak)
 	check(ground(0, 0).y < before.y - 4.0, "crater %.1f deep" % (before.y - ground(0, 0).y))
+	var blast_dirt: float = main.clods.dirt_launched
+	check(blast_dirt > 45.0 and blast_dirt < 75.0, "the blast threw %.1f dirt" % blast_dirt)
+	var landed := {}
+	var follow := func() -> void:
+		for c in main.clods.live:
+			var offset: Vector3 = c.body.global_position - before
+			landed[c] = Vector2(offset.x, offset.z).length()
+	physics_frame.connect(follow)
 	var t: float = await settle()
-	check(main.clods.split > 0, "%d slabs broke on landing" % main.clods.split)
+	physics_frame.disconnect(follow)
+	var distances: Array = landed.values()
+	var near := distances.filter(func(distance: float) -> bool: return distance < main.CRATER_RADIUS).size()
+	check(near > distances.size() * 0.9 and distances.max() < main.CRATER_RADIUS * 2.0, "%d of %d clods stayed in the crater, furthest %.1f" % [near, distances.size(), distances.max()])
 	check(t + 1.0 < 10.0, "settled in %.1fs" % (t + 1.0))
+	var split_before: int = main.clods.split
+	throw_slabs(3, 15.0)
+	await settle()
+	check(main.clods.split > split_before, "%d of 3 slabs thrown at the ground broke" % (main.clods.split - split_before))
+
+
+func throw_slabs(count: int, speed: float) -> void:
+	var slabs: Array[ClodPool.Size] = [ClodPool.Size.SLAB]
+	for slab in main.clods.take(count, slabs):
+		main.clods.launch(slab, ground(randf_range(15, 25), randf_range(-5, 5)) + Vector3.UP * 5.0, Vector3.DOWN * speed)
 
 
 func _test_repeat() -> void:
@@ -423,13 +444,10 @@ func _test_landing() -> void:
 	await ticks(240)
 	check(main.breaker.broken > before, "5 falling trees broke %d holes" % (main.breaker.broken - before))
 	before = main.breaker.broken
-	# Only a few slabs of each blast land hard.
-	for x: float in [-20.0, 0.0, 20.0]:
-		main.blast(ground(x, 0))
-		await ticks(60)
+	throw_slabs(20, 25.0)
 	await settle()
-	print("INFO  chunks of three blasts broke %d holes" % (main.breaker.broken - before))
-	check(main.breaker.broken > before and main.breaker.broken - before < 60, "big blast chunks break the ground without a chain reaction")
+	print("INFO  20 slabs broke %d holes" % (main.breaker.broken - before))
+	check(main.breaker.broken > before and main.breaker.broken - before < 60, "big chunks that land hard break the ground without a chain reaction")
 
 
 ## The load has to look like dirt: chunks first, then an uneven heap that holds what they carried.
