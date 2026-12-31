@@ -2,8 +2,9 @@
 
 Destructible dirt sandbox. Official Godot 4.7.2, Jolt physics, dirt simulated on the GPU.
 
-Download Godot for Mac or Linux from https://godotengine.org/download/archive/4.7.2-stable/ and unzip it. Copy `game/` over
-without `game/.godot`, run `<godot> --path game --import` once, then `<godot> --path game`.
+Download Godot for Mac or Linux from https://godotengine.org/download/archive/4.7.2-stable/ and unzip it. Clone this
+repository, or `git pull` to update it, run `<godot> --headless --path game --import` once, then `<godot> --path game`.
+The dirt needs a graphics card with working Vulkan on Linux, or Metal on a Mac.
 
 On this Mac: `tools/godot-official/Godot.app/Contents/MacOS/Godot --path game`
 
